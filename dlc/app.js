@@ -56,6 +56,16 @@ const DEFAULT_CHECKLIST_ITEMS = [
   { id: 'close_13', type: 'close', text: "Vérifier la fermeture des portes, fenêtres et enclencher l'alarme", checked: false, order: 13, checkedAt: null }
 ];
 
+const DEFAULT_QUICK_SHOPPING_ITEMS = [
+  'Citrons',
+  'Menthe fraîche',
+  'Lait',
+  'Serviettes',
+  'Essuie-tout',
+  'Glaçons',
+  'Sacs poubelle'
+];
+
 const STORAGE_KEYS = {
   PRODUCTS: 'bob_dlc_products_v1',
   PIN: 'bob_dlc_pin_v1',
@@ -63,6 +73,7 @@ const STORAGE_KEYS = {
   REMEMBER: 'bob_dlc_remember_v1',
   ARCHIVES: 'bob_dlc_archives_v1',
   SHOPPING: 'bob_dlc_shopping_v1',
+  QUICK_SHOPPING: 'bob_quick_shopping_v1',
   TEMPERATURE: 'bob_dlc_temperature_v1',
   CALENDAR: 'bob_dlc_calendar_v1',
   LIGHTS_URL: 'bob_lights_server_url_v1',
@@ -70,18 +81,34 @@ const STORAGE_KEYS = {
   GEMINI_KEY: 'bob_gemini_api_key_v1'
 };
 
+// Utilitaires de dates locales (évite le décalage UTC entre 00h00 et 02h00 heure de Lyon)
+function getLocalIsoDate(dateObj = new Date()) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getDefaultChecklistTypeByHour() {
+  const h = new Date().getHours();
+  // De 20h à 04h59 : contexte fermeture du bar ; sinon ouverture
+  return (h >= 20 || h < 5) ? 'close' : 'open';
+}
+
 // État global en mémoire
 let products = [];
 let archivedBatches = [];
 let shoppingItems = [];
+let quickShoppingItems = [];
 let temperatureLogs = [];
 let calendarItems = [];
 let checklistItems = [];
-let currentChecklistType = 'open'; // 'open' | 'close'
-let selectedCalendarDate = new Date().toISOString().split('T')[0];
+let currentChecklistType = getDefaultChecklistTypeByHour(); // 'open' | 'close'
+let selectedCalendarDate = getLocalIsoDate();
 let currentCalendarMonth = new Date().getMonth();
 let currentCalendarYear = new Date().getFullYear();
 let currentCalendarType = 'event';
+let calendarAgendaMode = 'day'; // 'day' | 'upcoming'
 let editingCalendarItemId = null;
 let currentActiveView = 'lights';
 let pendingFinishBatch = null;
@@ -94,6 +121,9 @@ let currentConservationType = 'DLC';
 let enteredPin = '';
 let db = null;
 let isApplyingCloudSnapshot = false;
+let ocrRunCounter = 0;
+let lastDetectedAiProductName = null;
+let tesseractLoadPromise = null;
 
 // Configuration officielle Google Firebase Firestore (Projet BOB DLC)
 const firebaseConfig = {
@@ -121,6 +151,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderMultiLotAlerts();
   updateArchiveBadge();
   renderShoppingList();
+  renderQuickShoppingChips();
   updateShoppingBadge();
   renderTemperatureView();
   updateTemperatureBadge();
@@ -133,26 +164,23 @@ document.addEventListener('DOMContentLoaded', () => {
   initFirebase();
 
   // Navigation initiale selon l'URL hash (#lumieres, #checklist, #temperatures, #dlc, #calendrier, #courses)
-  if (window.location.hash === '#checklist' || window.location.hash === '#checklists') {
-    switchStaffView('checklist', false);
-  } else if (window.location.hash === '#courses') {
-    switchStaffView('shopping', false);
-  } else if (window.location.hash === '#temperatures') {
-    switchStaffView('temperature', false);
-  } else if (window.location.hash === '#calendrier' || window.location.hash === '#calendar') {
-    switchStaffView('calendar', false);
-  } else if (window.location.hash === '#dlc' || window.location.hash === '#stock') {
-    switchStaffView('dlc', false);
-  } else if (window.location.hash === '#lumieres' || window.location.hash === '#lights' || window.location.hash === '#eclairage') {
-    switchStaffView('lights', false);
-  } else {
-    // Par défaut à l'ouverture : vue Lumières
-    switchStaffView('lights', false);
-  }
+  applyHashNavigation(false);
+
+  // Support du bouton Retour Android / navigateur
+  window.addEventListener('hashchange', () => {
+    applyHashNavigation(false);
+  });
+
+  // Fermeture des modales à la touche Échap (tablette / PC)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeOpenModals();
+    }
+  });
 
   // Enregistrement Service Worker pour fonctionnement PWA hors-ligne
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=2.1.2').then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=2.2.0').then(reg => {
       reg.update();
     }).catch(err => {
       console.log('Service Worker non actif en local / dev:', err);
@@ -160,7 +188,33 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-const APP_VERSION = 'v2.1.2';
+const APP_VERSION = 'v2.2.0';
+
+function applyHashNavigation(updateHistory = false) {
+  const h = window.location.hash;
+  if (h === '#checklist' || h === '#checklists') {
+    switchStaffView('checklist', updateHistory);
+  } else if (h === '#courses') {
+    switchStaffView('shopping', updateHistory);
+  } else if (h === '#temperatures' || h === '#frigos') {
+    switchStaffView('temperature', updateHistory);
+  } else if (h === '#calendrier' || h === '#calendar' || h === '#agenda') {
+    switchStaffView('calendar', updateHistory);
+  } else if (h === '#dlc' || h === '#stock') {
+    switchStaffView('dlc', updateHistory);
+  } else {
+    switchStaffView('lights', updateHistory);
+  }
+}
+
+function closeOpenModals() {
+  ['settings-modal', 'dlc-modal', 'lightbox-modal', 'add-product-modal', 'archives-modal', 'finish-modal', 'calendar-modal', 'checklist-edit-modal', 'quick-shopping-modal'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains('hidden')) {
+      el.classList.add('hidden');
+    }
+  });
+}
 
 function updateVersionDisplay() {
   const hEl = document.getElementById('header-version-text');
@@ -234,6 +288,19 @@ function initStorage() {
     }
   } else {
     shoppingItems = [];
+  }
+
+  // Initialisation des articles rapides paramétrables (Courses)
+  const storedQuickShopping = localStorage.getItem(STORAGE_KEYS.QUICK_SHOPPING);
+  if (storedQuickShopping) {
+    try {
+      const parsed = JSON.parse(storedQuickShopping);
+      quickShoppingItems = Array.isArray(parsed) ? parsed : [...DEFAULT_QUICK_SHOPPING_ITEMS];
+    } catch (e) {
+      quickShoppingItems = [...DEFAULT_QUICK_SHOPPING_ITEMS];
+    }
+  } else {
+    quickShoppingItems = [...DEFAULT_QUICK_SHOPPING_ITEMS];
   }
 
   // Initialisation du suivi des températures frigos (HACCP v1.7.0)
@@ -323,6 +390,8 @@ function initFirebase() {
     listenToCloudLightsSettings();
     listenToCloudChecklist();
     listenToCloudAiSettings();
+    listenToCloudSecuritySettings();
+    listenToCloudQuickShopping();
   } catch (err) {
     console.error('Erreur init Firebase:', err);
     updateCloudStatus('error', 'Erreur Cloud');
@@ -666,15 +735,35 @@ function lockApp() {
   clearPin();
 }
 
+function listenToCloudSecuritySettings() {
+  if (!db) return;
+  db.collection('settings').doc('security').onSnapshot(doc => {
+    if (doc && doc.exists) {
+      const data = doc.data();
+      if (data && typeof data.pin === 'string' && /^\d{4}$/.test(data.pin)) {
+        try {
+          localStorage.setItem(STORAGE_KEYS.PIN, data.pin);
+        } catch (e) {}
+      }
+    }
+  }, err => console.warn('Erreur écoute PIN Cloud:', err));
+}
+
 function updateBarPin() {
   const input = document.getElementById('settings-new-pin');
   const newPin = input.value.trim();
   if (newPin.length !== 4 || isNaN(newPin)) {
-    alert('Veuillez entrer un code PIN composé de 4 chiffres exactement.');
+    showStaffToast('⚠️ Entrez un code PIN composé de 4 chiffres exactement.');
     return;
   }
   localStorage.setItem(STORAGE_KEYS.PIN, newPin);
-  alert(`Code PIN mis à jour avec succès : ${newPin}`);
+  if (db) {
+    db.collection('settings').doc('security').set({
+      pin: newPin,
+      updatedAt: new Date().toISOString()
+    }, { merge: true }).catch(err => console.warn('Erreur sync PIN Cloud:', err));
+  }
+  showStaffToast(`🔒 Code PIN mis à jour et synchronisé avec l'équipe !`);
   input.value = '';
   closeSettingsModal();
 }
@@ -764,7 +853,7 @@ function renderProducts() {
       } else if (currentFilterStatus === 'orange') {
         if (status !== 'orange' && status !== 'critical-dlc' && status !== 'orange-dluo') return false;
       } else if (currentFilterStatus === 'green') {
-        if (status !== 'green') return false;
+        if (status !== 'green' && status !== 'dluo-exceeded') return false;
       }
     }
     return true;
@@ -821,9 +910,6 @@ function renderProducts() {
               <i class="fa-solid fa-pen-to-square"></i>
               <span>${hasBatches ? 'Modifier / Ajouter' : 'Définir DLC'}</span>
             </button>
-            <button class="btn-delete-product" onclick="deleteProduct('${prod.id}')" title="Supprimer ce produit (ex: arrêt temporaire)">
-              <i class="fa-regular fa-trash-can"></i>
-            </button>
           </div>
         </div>
     `;
@@ -877,6 +963,7 @@ function renderProducts() {
 
 function updateKpiCounts() {
   let red = 0;
+  let critical = 0;
   let orange = 0;
   let green = 0;
 
@@ -884,7 +971,10 @@ function updateKpiCounts() {
     const status = getProductStatus(prod);
     // Distinction stricte : SEULES les DLC échues (risque sanitaire) comptent dans le rouge !
     if (status === 'red') red++;
-    else if (status === 'critical-dlc' || status === 'orange' || status === 'orange-dluo') orange++;
+    else if (status === 'critical-dlc') {
+      critical++;
+      orange++;
+    } else if (status === 'orange' || status === 'orange-dluo') orange++;
     else if (status === 'green' || status === 'dluo-exceeded') green++;
   });
 
@@ -902,6 +992,11 @@ function updateKpiCounts() {
   if (navBadgeDlc) {
     if (red > 0) {
       navBadgeDlc.textContent = red;
+      navBadgeDlc.className = 'nav-badge danger';
+      navBadgeDlc.classList.remove('hidden');
+    } else if (critical > 0) {
+      navBadgeDlc.textContent = critical;
+      navBadgeDlc.className = 'nav-badge warning';
       navBadgeDlc.classList.remove('hidden');
     } else {
       navBadgeDlc.classList.add('hidden');
@@ -1014,6 +1109,13 @@ function renderMultiLotAlerts() {
       // Produit avec stock multiple (ex: plusieurs paquets de pâtes à pizza)
       prod.batches.forEach((batch, idx) => {
         const days = getDaysRemaining(batch.dlc);
+        const isDLC = (batch.type || 'DLC') === 'DLC';
+        const critSnoozeUntil = localStorage.getItem('snooze_crit_' + batch.id);
+        const isCritSnoozed = critSnoozeUntil && Date.now() < parseInt(critSnoozeUntil, 10);
+        // Éviter le doublon si ce lot est déjà affiché dans la bannière d'alerte critique J-3
+        if (isDLC && days !== null && days <= 3 && days >= 0 && !isCritSnoozed) {
+          return;
+        }
         const snoozeUntil = localStorage.getItem('snooze_lot_' + batch.id);
         const isSnoozed = snoozeUntil && Date.now() < parseInt(snoozeUntil, 10);
         // Alerte si le lot arrive à échéance (≤ 7 jours) et pas encore confirmé aujourd'hui
@@ -1093,9 +1195,7 @@ function confirmBatchConsumed(productId, batchId) {
       try { navigator.vibrate(35); } catch (_) {}
     }
 
-    // Ajout automatique à la liste de courses
-    addShoppingItem(prod.name, 'dlc');
-    showStaffToast(`🍽️ Lot terminé • "${prod.name}" ajouté aux courses !`);
+    showStaffToast(`🍽️ Lot "${prod.name}" clôturé et archivé !`);
   } catch (err) {
     console.error('Erreur confirmBatchConsumed:', err);
     showStaffToast(`⚠️ Erreur lors de la confirmation`);
@@ -1157,6 +1257,27 @@ function switchCategory(cat) {
 
 function filterByStatus(status) {
   currentFilterStatus = status;
+  ['red', 'orange', 'green', 'all'].forEach(key => {
+    const card = document.getElementById(`kpi-card-${key}`);
+    if (card) card.classList.toggle('active', key === status);
+  });
+
+  const filterBar = document.getElementById('dlc-active-filter-bar');
+  const filterLabel = document.getElementById('dlc-active-filter-label');
+  if (filterBar && filterLabel) {
+    if (status === 'all') {
+      filterBar.classList.add('hidden');
+    } else {
+      const labels = {
+        red: 'Filtre actif : DLC périmées',
+        orange: 'Filtre actif : Échéance ≤ 7 jours',
+        green: 'Filtre actif : Stock conforme (> 7 jours)'
+      };
+      filterLabel.innerHTML = `<i class="fa-solid fa-filter text-gold"></i> ${labels[status] || 'Filtre actif'}`;
+      filterBar.classList.remove('hidden');
+    }
+  }
+
   renderProducts();
 }
 
@@ -1235,16 +1356,25 @@ function openDlcModal(productId) {
   document.getElementById('modal-product-name').textContent = prod.name;
   document.getElementById('modal-category').textContent = getCategoryLabel(prod.category);
   
-  // Date par défaut : aujourd'hui + 7 jours
+  // Date par défaut : aujourd'hui + 7 jours (heure locale)
   const defaultDate = new Date();
   defaultDate.setDate(defaultDate.getDate() + 7);
-  document.getElementById('input-dlc-date').value = defaultDate.toISOString().split('T')[0];
+  const dateInput = document.getElementById('input-dlc-date');
+  if (dateInput) {
+    dateInput.value = getLocalIsoDate(defaultDate);
+    dateInput.dataset.userEdited = '';
+  }
   
   // Type par défaut : DLC
   selectConservationType('DLC');
 
   // Reset champs & OCR
-  document.getElementById('input-lot-note').value = '';
+  const noteInput = document.getElementById('input-lot-note');
+  if (noteInput) {
+    noteInput.value = '';
+    noteInput.dataset.userEdited = '';
+  }
+  ocrRunCounter++;
   resetOcrStatus();
   removePhoto();
   updateGeminiUiStatus();
@@ -1319,7 +1449,31 @@ function toggleConservationType(type) {
 function addDaysToDate(days) {
   const date = new Date();
   date.setDate(date.getDate() + days);
-  document.getElementById('input-dlc-date').value = date.toISOString().split('T')[0];
+  const dateInput = document.getElementById('input-dlc-date');
+  if (dateInput) {
+    dateInput.value = getLocalIsoDate(date);
+    dateInput.dataset.userEdited = 'true';
+  }
+  if (navigator.vibrate) {
+    try { navigator.vibrate(15); } catch (e) {}
+  }
+}
+
+function deleteActiveModalProduct() {
+  if (!activeEditingProductId) return;
+  const targetId = activeEditingProductId;
+  const prod = products.find(p => p.id === targetId);
+  if (!prod) return;
+  const confirmMsg = `Retirer "${prod.name}" de la liste des DLC ?\n\n(Pratique si vous n'en servez plus en ce moment. Vous pourrez le réajouter à tout moment via "+ Ajouter un produit")`;
+  if (confirm(confirmMsg)) {
+    closeDlcModal();
+    products = products.filter(p => p.id !== targetId);
+    deleteProductFromCloud(targetId);
+    saveProductsToStorage();
+    renderCategoryTabs();
+    renderProducts();
+    showStaffToast(`🗑️ "${prod.name}" retiré de la liste DLC`);
+  }
 }
 
 function saveDlc() {
@@ -1423,6 +1577,9 @@ function finishBatch(productId, batchId) {
     descEl.textContent = `Sortie de stock sanitaire. Choisissez le motif pour le registre officiel HACCP :`;
   }
 
+  const addCheckbox = document.getElementById('checkbox-add-to-shopping');
+  if (addCheckbox) addCheckbox.checked = false;
+
   const modal = document.getElementById('finish-modal');
   if (modal) modal.classList.remove('hidden');
 }
@@ -1450,18 +1607,23 @@ function confirmFinishWithReason(reason) {
     try { navigator.vibrate(40); } catch (_) {}
   }
 
-  // Passerelle automatique vers la liste de courses
+  // Passerelle optionnelle vers la liste de courses (décochée par défaut)
   const addCheckbox = document.getElementById('checkbox-add-to-shopping');
-  const shouldAddToShopping = addCheckbox ? addCheckbox.checked : true;
+  const shouldAddToShopping = addCheckbox ? addCheckbox.checked : false;
   if (shouldAddToShopping) {
     addShoppingItem(prod.name, 'dlc');
     showStaffToast(`🍽️ Lot clôturé • "${prod.name}" ajouté aux courses !`);
+  } else {
+    const label = reason === 'discarded' ? '🗑️ Lot mis au rebut et archivé !' : '🍽️ Lot clôturé et archivé !';
+    showStaffToast(label);
   }
 }
 
 function updateArchiveBadge() {
   const el = document.getElementById('archive-count-badge');
   if (el) el.textContent = archivedBatches.length;
+  const inlineEl = document.getElementById('dlc-archive-count-inline');
+  if (inlineEl) inlineEl.textContent = archivedBatches.length;
 }
 
 function openArchivesModal() {
@@ -1663,35 +1825,67 @@ function preprocessImageForOcr(canvas) {
   }
 }
 
+function cancelOcrAnalysis() {
+  ocrRunCounter++;
+  const loadingEl = document.getElementById('ocr-loading');
+  const warningEl = document.getElementById('ocr-warning');
+  const warningText = document.getElementById('ocr-warning-text');
+  if (loadingEl) loadingEl.classList.add('hidden');
+  if (warningEl && warningText) {
+    warningText.textContent = 'Analyse annulée. Vous pouvez saisir la date directement ci-dessous.';
+    warningEl.classList.remove('hidden');
+  }
+}
+
+function ensureTesseractLoaded() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (tesseractLoadPromise) return tesseractLoadPromise;
+  tesseractLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    script.async = true;
+    script.onload = () => resolve(window.Tesseract);
+    script.onerror = (err) => {
+      tesseractLoadPromise = null;
+      reject(err);
+    };
+    document.head.appendChild(script);
+  });
+  return tesseractLoadPromise;
+}
+
 async function triggerOcrAnalysis(ocrOptimizedDataUrl, highResDataUrl) {
+  const runId = ++ocrRunCounter;
   const statusBox = document.getElementById('ocr-status-box');
   const loadingEl = document.getElementById('ocr-loading');
+  const loadingText = document.getElementById('ocr-loading-text');
   const successEl = document.getElementById('ocr-success');
   const successText = document.getElementById('ocr-success-text');
+  const warningEl = document.getElementById('ocr-warning');
+  const warningText = document.getElementById('ocr-warning-text');
 
   if (statusBox) statusBox.classList.remove('hidden');
   if (loadingEl) loadingEl.classList.remove('hidden');
   if (successEl) successEl.classList.add('hidden');
+  if (warningEl) warningEl.classList.add('hidden');
 
   const geminiKey = getGeminiApiKey();
 
   // 1. PRIORITÉ : Analyse chirurgicale par Google Gemini Vision AI si configurée
   if (geminiKey) {
     try {
-      if (loadingEl) {
-        loadingEl.innerHTML = `
-          <i class="fa-solid fa-wand-magic-sparkles fa-spin text-gold"></i>
-          <span>Analyse par IA Gemini Vision en cours...</span>
-        `;
-      }
+      if (loadingText) loadingText.textContent = 'Analyse par IA Gemini Vision en cours...';
 
       const aiResult = await callGeminiVision(geminiKey, highResDataUrl || ocrOptimizedDataUrl);
+      if (runId !== ocrRunCounter) return; // Annulé ou nouvelle photo prise entre-temps
       console.log('Résultat IA Gemini Vision:', aiResult);
 
       const detected = [];
+      const dateInput = document.getElementById('input-dlc-date');
+      const noteInput = document.getElementById('input-lot-note');
 
-      if (aiResult.date) {
-        document.getElementById('input-dlc-date').value = aiResult.date;
+      if (aiResult.date && dateInput && !dateInput.dataset.userEdited) {
+        dateInput.value = aiResult.date;
         detected.push(`Date : ${formatDateFr(aiResult.date)}`);
       }
 
@@ -1700,77 +1894,85 @@ async function triggerOcrAnalysis(ocrOptimizedDataUrl, highResDataUrl) {
         detected.push(`Type : ${aiResult.type}`);
       }
 
-      if (aiResult.lot) {
-        document.getElementById('input-lot-note').value = aiResult.lot;
+      if (aiResult.lot && noteInput && !noteInput.dataset.userEdited) {
+        noteInput.value = aiResult.lot;
         detected.push(`Lot : ${aiResult.lot}`);
+      }
+
+      if (aiResult.productName) {
+        lastDetectedAiProductName = aiResult.productName;
       }
 
       if (loadingEl) loadingEl.classList.add('hidden');
       if (detected.length > 0) {
-        const prodInfo = aiResult.productName ? ` • ${aiResult.productName}` : '';
-        successText.innerHTML = `✨ <strong>IA Gemini Vision</strong> : ${detected.join(' | ')}${prodInfo}`;
-        successEl.classList.remove('hidden');
+        const prodInfo = aiResult.productName ? ` • ${escapeHtml(aiResult.productName)}` : '';
+        if (successText) successText.innerHTML = `✨ <strong>IA Gemini Vision</strong> : ${detected.join(' | ')}${prodInfo}`;
+        if (successEl) successEl.classList.remove('hidden');
         if (navigator.vibrate) navigator.vibrate(35);
       } else {
-        successText.textContent = `Photo enregistrée. Date non détectée par l'IA, saisie manuelle.`;
-        successEl.classList.remove('hidden');
+        if (warningText) warningText.textContent = `Photo enregistrée. Date non détectée par l'IA — saisissez la date manuellement ci-dessous.`;
+        if (warningEl) warningEl.classList.remove('hidden');
       }
       return;
     } catch (aiErr) {
+      if (runId !== ocrRunCounter) return;
       console.warn("Échec IA Gemini, bascule sur scanner local :", aiErr);
-      if (loadingEl) {
-        loadingEl.innerHTML = `
-          <i class="fa-solid fa-arrows-rotate fa-spin text-gold"></i>
-          <span>IA indisponible, repli sur scanner local...</span>
-        `;
-      }
+      if (loadingText) loadingText.textContent = 'IA indisponible, chargement scanner local...';
     }
   }
 
-  // 2. REPLI : Scanner Tesseract local (hors-ligne ou si pas de clé configurée)
-  runTesseractOcr(ocrOptimizedDataUrl);
+  // 2. REPLI : Scanner Tesseract local (chargé à la demande uniquement)
+  runTesseractOcr(ocrOptimizedDataUrl, runId);
 }
 
-function runTesseractOcr(imageDataUrl) {
+async function runTesseractOcr(imageDataUrl, runId) {
   const loadingEl = document.getElementById('ocr-loading');
+  const loadingText = document.getElementById('ocr-loading-text');
   const successEl = document.getElementById('ocr-success');
   const successText = document.getElementById('ocr-success-text');
+  const warningEl = document.getElementById('ocr-warning');
+  const warningText = document.getElementById('ocr-warning-text');
 
+  try {
+    if (loadingText) loadingText.textContent = 'Chargement du scanner local...';
+    await ensureTesseractLoaded();
+  } catch (loadErr) {
+    if (runId !== ocrRunCounter) return;
+    if (loadingEl) loadingEl.classList.add('hidden');
+    if (warningText) warningText.textContent = 'Scanner local indisponible hors-ligne. Photo enregistrée, saisissez la date ci-dessous.';
+    if (warningEl) warningEl.classList.remove('hidden');
+    return;
+  }
+
+  if (runId !== ocrRunCounter) return;
   if (!window.Tesseract) {
-    console.log('Tesseract OCR non disponible, saisie manuelle.');
     if (loadingEl) loadingEl.classList.add('hidden');
     return;
   }
 
   Tesseract.recognize(imageDataUrl, 'fra+eng', {
     logger: m => {
+      if (runId !== ocrRunCounter) return;
       if (m.status === 'loading tesseract core' || m.status === 'loading language traineddata') {
         const pct = Math.round((m.progress || 0) * 100);
-        if (loadingEl) {
-          loadingEl.innerHTML = `
-            <i class="fa-solid fa-wand-magic-sparkles fa-spin text-gold"></i>
-            <span>Chargement scanner local (${pct}%)...</span>
-          `;
-        }
+        if (loadingText) loadingText.textContent = `Chargement scanner local (${pct}%)...`;
       } else if (m.status === 'recognizing text') {
         const pct = Math.round((m.progress || 0) * 100);
-        if (loadingEl) {
-          loadingEl.innerHTML = `
-            <i class="fa-solid fa-wand-magic-sparkles fa-spin text-gold"></i>
-            <span>Lecture locale (${pct}%)...</span>
-          `;
-        }
+        if (loadingText) loadingText.textContent = `Lecture locale (${pct}%)...`;
       }
     }
   }).then(result => {
+    if (runId !== ocrRunCounter) return;
     const rawText = result && result.data ? result.data.text : '';
     console.log('Texte OCR brut (Tesseract):', rawText);
 
     const parsed = parseOcrLabelText(rawText);
     const detected = [];
+    const dateInput = document.getElementById('input-dlc-date');
+    const noteInput = document.getElementById('input-lot-note');
 
-    if (parsed.date) {
-      document.getElementById('input-dlc-date').value = parsed.date;
+    if (parsed.date && dateInput && !dateInput.dataset.userEdited) {
+      dateInput.value = parsed.date;
       detected.push(`Date : ${formatDateFr(parsed.date)}`);
     }
 
@@ -1779,26 +1981,27 @@ function runTesseractOcr(imageDataUrl) {
       detected.push(`Type : ${parsed.type}`);
     }
 
-    if (parsed.lot) {
-      document.getElementById('input-lot-note').value = parsed.lot;
+    if (parsed.lot && noteInput && !noteInput.dataset.userEdited) {
+      noteInput.value = parsed.lot;
       detected.push(`Lot : ${parsed.lot}`);
     }
 
     if (loadingEl) loadingEl.classList.add('hidden');
     if (detected.length > 0) {
-      successText.textContent = `⚡ Scanner local : ${detected.join(' | ')}`;
-      successEl.classList.remove('hidden');
+      if (successText) successText.textContent = `⚡ Scanner local : ${detected.join(' | ')}`;
+      if (successEl) successEl.classList.remove('hidden');
       if (navigator.vibrate) navigator.vibrate(35);
     } else {
-      const hintKey = !getGeminiApiKey() ? " (Activez l'IA Gemini dans les paramètres pour 99% de réussite)" : "";
-      successText.textContent = `Photo nette enregistrée. Vérifiez la date ci-dessous${hintKey}.`;
-      successEl.classList.remove('hidden');
+      const hintKey = !getGeminiApiKey() ? " (Activez l'IA Gemini dans Technique pour 99% de réussite)" : "";
+      if (warningText) warningText.textContent = `Photo enregistrée. Date non lue automatiquement — vérifiez ci-dessous${hintKey}.`;
+      if (warningEl) warningEl.classList.remove('hidden');
     }
   }).catch(err => {
+    if (runId !== ocrRunCounter) return;
     console.warn('Erreur analyse OCR Tesseract:', err);
     if (loadingEl) loadingEl.classList.add('hidden');
-    successText.textContent = `Photo enregistrée. Vous pouvez ajuster les champs manuellement.`;
-    successEl.classList.remove('hidden');
+    if (warningText) warningText.textContent = `Photo enregistrée. Saisissez la date manuellement ci-dessous.`;
+    if (warningEl) warningEl.classList.remove('hidden');
   });
 }
 
@@ -1986,27 +2189,28 @@ function parseOcrLabelText(rawText) {
 function resetOcrStatus() {
   const box = document.getElementById('ocr-status-box');
   const loading = document.getElementById('ocr-loading');
+  const loadingText = document.getElementById('ocr-loading-text');
   const success = document.getElementById('ocr-success');
+  const warning = document.getElementById('ocr-warning');
   if (box) box.classList.add('hidden');
-  if (loading) {
-    loading.classList.add('hidden');
-    loading.innerHTML = `
-      <i class="fa-solid fa-wand-magic-sparkles fa-spin text-gold"></i>
-      <span>Lecture intelligente de la date et du lot...</span>
-    `;
-  }
+  if (loading) loading.classList.add('hidden');
+  if (loadingText) loadingText.textContent = 'Lecture intelligente de la date et du lot...';
   if (success) success.classList.add('hidden');
+  if (warning) warning.classList.add('hidden');
 }
 
 function removePhoto() {
+  ocrRunCounter++;
   currentUploadedPhotoBase64 = null;
   const previewBox = document.getElementById('photo-preview-box');
   const cameraLabel = document.getElementById('btn-camera-label');
   const cameraInput = document.getElementById('camera-input');
+  const galleryInput = document.getElementById('gallery-input');
 
   if (previewBox) previewBox.classList.add('hidden');
   if (cameraLabel) cameraLabel.classList.remove('hidden');
   if (cameraInput) cameraInput.value = '';
+  if (galleryInput) galleryInput.value = '';
   resetOcrStatus();
 }
 
@@ -2227,7 +2431,18 @@ function confirmAddProduct() {
   openDlcModal(newProd.id);
 }
 
-function openSettingsModal() {
+function switchSettingsTab(tabName = 'general') {
+  const tabs = ['general', 'hygiene', 'tech'];
+  const active = tabs.includes(tabName) ? tabName : 'general';
+  tabs.forEach(t => {
+    const btn = document.getElementById(`settings-tab-${t}`);
+    const panel = document.getElementById(`settings-panel-${t}`);
+    if (btn) btn.classList.toggle('active', t === active);
+    if (panel) panel.classList.toggle('hidden', t !== active);
+  });
+}
+
+function openSettingsModal(defaultTab = 'general') {
   document.getElementById('settings-new-pin').value = '';
   const lightsInput = document.getElementById('settings-lights-url');
   if (lightsInput) lightsInput.value = getLightsServerUrl();
@@ -2238,6 +2453,7 @@ function openSettingsModal() {
     geminiStatus.className = 'hidden';
     geminiStatus.innerHTML = '';
   }
+  switchSettingsTab(defaultTab);
   document.getElementById('settings-modal').classList.remove('hidden');
 }
 
@@ -2246,7 +2462,7 @@ function closeSettingsModal() {
 }
 
 function exportDlcReport() {
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getLocalIsoDate();
   const nowFr = new Date().toLocaleDateString('fr-FR', {
     day: '2-digit',
     month: '2-digit',
@@ -2337,7 +2553,7 @@ function exportBackupData() {
   const blob = new Blob([jsonStr], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getLocalIsoDate();
   a.href = url;
   a.download = `BOB_DLC_SAUVEGARDE_${todayIso}.json`;
   document.body.appendChild(a);
@@ -2460,60 +2676,55 @@ function switchStaffView(viewName, updateHash = true) {
   if (lightsView) lightsView.classList.add('hidden');
   if (checklistView) checklistView.classList.add('hidden');
 
-  if (dlcTab) dlcTab.classList.remove('active');
-  if (shoppingTab) shoppingTab.classList.remove('active');
-  if (tempTab) tempTab.classList.remove('active');
-  if (calendarTab) calendarTab.classList.remove('active');
-  if (lightsTab) lightsTab.classList.remove('active');
-  if (checklistTab) checklistTab.classList.remove('active');
+  const allTabs = [dlcTab, shoppingTab, tempTab, calendarTab, lightsTab, checklistTab];
+  allTabs.forEach(t => {
+    if (t) {
+      t.classList.remove('active');
+      t.removeAttribute('aria-current');
+    }
+  });
 
   // Arrêter le polling d'éclairage si on quitte l'onglet
   if (viewName !== 'lights') {
     stopLightsPolling();
   }
 
+  const pushHash = (hash) => {
+    if (updateHash && window.location.hash !== hash) {
+      history.pushState(null, '', hash);
+    }
+  };
+
   if (viewName === 'checklist') {
     if (checklistView) checklistView.classList.remove('hidden');
-    if (checklistTab) checklistTab.classList.add('active');
-    if (updateHash) {
-      history.replaceState(null, null, '#checklist');
-    }
+    if (checklistTab) { checklistTab.classList.add('active'); checklistTab.setAttribute('aria-current', 'page'); }
+    pushHash('#checklist');
     renderChecklistView();
   } else if (viewName === 'shopping') {
     if (shoppingView) shoppingView.classList.remove('hidden');
-    if (shoppingTab) shoppingTab.classList.add('active');
-    if (updateHash) {
-      history.replaceState(null, null, '#courses');
-    }
+    if (shoppingTab) { shoppingTab.classList.add('active'); shoppingTab.setAttribute('aria-current', 'page'); }
+    pushHash('#courses');
     renderShoppingList();
   } else if (viewName === 'temperature') {
     if (tempView) tempView.classList.remove('hidden');
-    if (tempTab) tempTab.classList.add('active');
-    if (updateHash) {
-      history.replaceState(null, null, '#temperatures');
-    }
+    if (tempTab) { tempTab.classList.add('active'); tempTab.setAttribute('aria-current', 'page'); }
+    pushHash('#temperatures');
     renderTemperatureView();
   } else if (viewName === 'calendar') {
     if (calendarView) calendarView.classList.remove('hidden');
-    if (calendarTab) calendarTab.classList.add('active');
-    if (updateHash) {
-      history.replaceState(null, null, '#calendrier');
-    }
+    if (calendarTab) { calendarTab.classList.add('active'); calendarTab.setAttribute('aria-current', 'page'); }
+    pushHash('#calendrier');
     renderCalendarMonth();
     renderAgendaForSelectedDate();
   } else if (viewName === 'dlc') {
     if (dlcView) dlcView.classList.remove('hidden');
-    if (dlcTab) dlcTab.classList.add('active');
-    if (updateHash) {
-      history.replaceState(null, null, '#dlc');
-    }
+    if (dlcTab) { dlcTab.classList.add('active'); dlcTab.setAttribute('aria-current', 'page'); }
+    pushHash('#dlc');
   } else {
     // Vue par défaut : lumières (ou si viewName === 'lights')
     if (lightsView) lightsView.classList.remove('hidden');
-    if (lightsTab) lightsTab.classList.add('active');
-    if (updateHash) {
-      history.replaceState(null, null, '#lumieres');
-    }
+    if (lightsTab) { lightsTab.classList.add('active'); lightsTab.setAttribute('aria-current', 'page'); }
+    pushHash('#lumieres');
     startLightsPolling();
   }
 
@@ -2524,18 +2735,40 @@ function switchStaffView(viewName, updateHash = true) {
 }
 
 let staffToastTimeout = null;
-function showStaffToast(message) {
+function showStaffToast(message, options = {}) {
   const toast = document.getElementById('staff-toast');
   const text = document.getElementById('staff-toast-text');
+  const actionBtn = document.getElementById('staff-toast-action');
   if (!toast || !text) return;
 
   text.textContent = message;
+
+  if (actionBtn) {
+    if (options && typeof options.onAction === 'function') {
+      actionBtn.textContent = options.actionLabel || 'Annuler';
+      actionBtn.classList.remove('hidden');
+      toast.classList.add('has-action');
+      actionBtn.onclick = () => {
+        if (staffToastTimeout) clearTimeout(staffToastTimeout);
+        toast.classList.remove('show', 'has-action');
+        actionBtn.classList.add('hidden');
+        options.onAction();
+      };
+    } else {
+      actionBtn.classList.add('hidden');
+      actionBtn.onclick = null;
+      toast.classList.remove('has-action');
+    }
+  }
+
   toast.classList.add('show');
 
+  const duration = (options && options.duration) ? options.duration : (options && options.onAction ? 5000 : 2800);
   if (staffToastTimeout) clearTimeout(staffToastTimeout);
   staffToastTimeout = setTimeout(() => {
-    toast.classList.remove('show');
-  }, 2800);
+    toast.classList.remove('show', 'has-action');
+    if (actionBtn) actionBtn.classList.add('hidden');
+  }, duration);
 }
 
 // =============================================================================
@@ -2580,6 +2813,7 @@ function addShoppingItem(name, source = 'manual') {
   }
 
   renderShoppingList();
+  renderQuickShoppingChips();
   updateShoppingBadge();
 
   if (db) {
@@ -2609,6 +2843,7 @@ function toggleShoppingItem(itemId) {
   }
 
   renderShoppingList();
+  renderQuickShoppingChips();
   updateShoppingBadge();
 
   if (db) {
@@ -2622,8 +2857,10 @@ function toggleShoppingItem(itemId) {
 }
 
 function deleteShoppingItem(itemId) {
-  const item = shoppingItems.find(i => i.id === itemId);
-  const itemName = item ? item.name : 'Article';
+  const idx = shoppingItems.findIndex(i => i.id === itemId);
+  if (idx === -1) return;
+  const deletedItem = { ...shoppingItems[idx] };
+  const itemName = deletedItem.name || 'Article';
 
   shoppingItems = shoppingItems.filter(i => i.id !== itemId);
 
@@ -2634,6 +2871,7 @@ function deleteShoppingItem(itemId) {
   }
 
   renderShoppingList();
+  renderQuickShoppingChips();
   updateShoppingBadge();
 
   if (db) {
@@ -2645,13 +2883,28 @@ function deleteShoppingItem(itemId) {
     try { navigator.vibrate(20); } catch (e) {}
   }
 
-  showStaffToast(`🗑️ "${itemName}" supprimé`);
+  showStaffToast(`🗑️ "${itemName}" supprimé`, {
+    actionLabel: 'Annuler',
+    duration: 5000,
+    onAction: () => {
+      shoppingItems.splice(Math.min(idx, shoppingItems.length), 0, deletedItem);
+      try {
+        localStorage.setItem(STORAGE_KEYS.SHOPPING, JSON.stringify(shoppingItems));
+      } catch (e) {}
+      if (db) {
+        db.collection('shopping_items').doc(deletedItem.id).set(deletedItem)
+          .catch(err => console.warn('Erreur restore shopping cloud:', err));
+      }
+      renderShoppingList();
+      updateShoppingBadge();
+      showStaffToast(`↩️ "${itemName}" restauré !`);
+    }
+  });
 }
 
 function clearCheckedShoppingItems() {
   const boughtItems = shoppingItems.filter(i => i.checked);
   if (boughtItems.length === 0) {
-    alert("Aucun article déjà acheté à nettoyer.");
     return;
   }
 
@@ -2668,6 +2921,7 @@ function clearCheckedShoppingItems() {
   }
 
   renderShoppingList();
+  renderQuickShoppingChips();
   updateShoppingBadge();
 
   if (db) {
@@ -2711,10 +2965,18 @@ function renderShoppingList() {
   const toBuy = shoppingItems.filter(item => !item.checked);
   const bought = shoppingItems.filter(item => item.checked);
 
-  // Mettre à jour le compteur d'en-tête
+  // Mettre à jour le compteur d'en-tête et le bouton Nettoyer
   const countEl = document.getElementById('shopping-header-count');
   if (countEl) {
     countEl.textContent = `${toBuy.length} à acheter`;
+  }
+  const clearBtn = document.getElementById('btn-shopping-clear');
+  const clearLabel = document.getElementById('btn-shopping-clear-label');
+  if (clearBtn) {
+    clearBtn.disabled = bought.length === 0;
+  }
+  if (clearLabel) {
+    clearLabel.textContent = `Nettoyer (${bought.length})`;
   }
 
   if (shoppingItems.length === 0) {
@@ -2803,74 +3065,219 @@ function updateShoppingBadge() {
 }
 
 // =============================================================================
+// 13b. ARTICLES RAPIDES PARAMÉTRABLES (COURSES) + SYNCHRO FIRESTORE
+// =============================================================================
+
+function saveQuickShoppingItems() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.QUICK_SHOPPING, JSON.stringify(quickShoppingItems));
+  } catch (e) {
+    console.warn('Erreur stockage local quick shopping:', e);
+  }
+  if (db) {
+    db.collection('settings').doc('shopping_quick_items').set({
+      items: quickShoppingItems,
+      updatedAt: new Date().toISOString()
+    }, { merge: true }).catch(err => console.warn('Erreur sync quick shopping Cloud:', err));
+  }
+}
+
+function listenToCloudQuickShopping() {
+  if (!db) return;
+  db.collection('settings').doc('shopping_quick_items').onSnapshot(doc => {
+    if (doc && doc.exists) {
+      const data = doc.data();
+      if (data && Array.isArray(data.items)) {
+        quickShoppingItems = data.items;
+        try {
+          localStorage.setItem(STORAGE_KEYS.QUICK_SHOPPING, JSON.stringify(quickShoppingItems));
+        } catch (e) {}
+        renderQuickShoppingChips();
+        const modal = document.getElementById('quick-shopping-modal');
+        if (modal && !modal.classList.contains('hidden')) {
+          renderQuickShoppingEditList();
+        }
+      }
+    }
+  }, err => console.warn('Erreur écoute quick shopping Cloud:', err));
+}
+
+function renderQuickShoppingChips() {
+  const container = document.getElementById('shopping-quick-chips');
+  if (!container) return;
+
+  let html = '';
+  quickShoppingItems.forEach((label, idx) => {
+    html += `<button type="button" class="quick-shop-chip" onclick="addQuickShoppingItemByIndex(${idx})">${escapeHtml(label)}</button>`;
+  });
+  html += `<button type="button" class="quick-shop-chip quick-shop-chip-edit" onclick="openQuickShoppingModal()" title="Personnaliser vos articles rapides"><i class="fa-solid fa-sliders"></i> Paramétrer</button>`;
+  container.innerHTML = html;
+}
+
+function addQuickShoppingItemByIndex(idx) {
+  const label = quickShoppingItems[idx];
+  if (!label) return;
+  addShoppingItem(label, 'manual');
+}
+
+function openQuickShoppingModal() {
+  renderQuickShoppingEditList();
+  const modal = document.getElementById('quick-shopping-modal');
+  if (modal) modal.classList.remove('hidden');
+  const input = document.getElementById('input-quick-shopping-new');
+  if (input) {
+    input.value = '';
+    setTimeout(() => input.focus(), 150);
+  }
+}
+
+function closeQuickShoppingModal() {
+  const modal = document.getElementById('quick-shopping-modal');
+  if (modal) modal.classList.add('hidden');
+  renderQuickShoppingChips();
+}
+
+function renderQuickShoppingEditList() {
+  const container = document.getElementById('quick-shopping-edit-list');
+  if (!container) return;
+
+  if (!quickShoppingItems.length) {
+    container.innerHTML = '<p style="text-align:center;color:var(--text-muted);font-size:0.85rem;padding:16px 0;">Aucun article rapide. Ajoutez-en un ci-dessus !</p>';
+    return;
+  }
+
+  let html = '';
+  quickShoppingItems.forEach((label, idx) => {
+    html += `
+      <div class="checklist-edit-row">
+        <span class="checklist-edit-row-num">${idx + 1}</span>
+        <input type="text" class="checklist-edit-row-input" value="${escapeHtml(label)}"
+          placeholder="Nom de l'article"
+          onchange="saveQuickShoppingItemText(${idx}, this.value)"
+          onkeydown="if(event.key==='Enter'){this.blur();}">
+        <div class="checklist-edit-row-actions">
+          <button type="button" class="btn-edit-action" onclick="moveQuickShoppingItem(${idx}, -1)" title="Monter" ${idx === 0 ? 'disabled style="opacity:0.3;pointer-events:none;"' : ''}>
+            <i class="fa-solid fa-arrow-up"></i>
+          </button>
+          <button type="button" class="btn-edit-action" onclick="moveQuickShoppingItem(${idx}, 1)" title="Descendre" ${idx === quickShoppingItems.length - 1 ? 'disabled style="opacity:0.3;pointer-events:none;"' : ''}>
+            <i class="fa-solid fa-arrow-down"></i>
+          </button>
+          <button type="button" class="btn-edit-action btn-delete" onclick="deleteQuickShoppingItem(${idx})" title="Supprimer">
+            <i class="fa-solid fa-trash-can"></i>
+          </button>
+        </div>
+      </div>
+    `;
+  });
+  container.innerHTML = html;
+}
+
+function handleQuickShoppingAdd(e) {
+  if (e) e.preventDefault();
+  const input = document.getElementById('input-quick-shopping-new');
+  if (!input) return;
+  const val = input.value.trim();
+  if (!val) return;
+  if (quickShoppingItems.some(i => i.toLowerCase() === val.toLowerCase())) {
+    showStaffToast(`"${val}" est déjà dans vos articles rapides.`);
+    return;
+  }
+  quickShoppingItems.push(val);
+  saveQuickShoppingItems();
+  input.value = '';
+  input.focus();
+  renderQuickShoppingEditList();
+  renderQuickShoppingChips();
+  showStaffToast(`⚡ "${val}" ajouté aux articles rapides`);
+}
+
+function saveQuickShoppingItemText(idx, newVal) {
+  const clean = (newVal || '').trim();
+  if (!clean) {
+    renderQuickShoppingEditList();
+    return;
+  }
+  quickShoppingItems[idx] = clean;
+  saveQuickShoppingItems();
+  renderQuickShoppingChips();
+  showStaffToast('✏️ Article rapide mis à jour');
+}
+
+function moveQuickShoppingItem(idx, dir) {
+  const target = idx + dir;
+  if (target < 0 || target >= quickShoppingItems.length) return;
+  const tmp = quickShoppingItems[idx];
+  quickShoppingItems[idx] = quickShoppingItems[target];
+  quickShoppingItems[target] = tmp;
+  saveQuickShoppingItems();
+  renderQuickShoppingEditList();
+  renderQuickShoppingChips();
+}
+
+function deleteQuickShoppingItem(idx) {
+  const label = quickShoppingItems[idx];
+  if (!label) return;
+  quickShoppingItems.splice(idx, 1);
+  saveQuickShoppingItems();
+  renderQuickShoppingEditList();
+  renderQuickShoppingChips();
+  showStaffToast(`🗑️ "${label}" retiré des articles rapides`);
+}
+
+function restoreDefaultQuickShopping() {
+  if (!confirm('Rétablir la liste d\'articles rapides par défaut ?')) return;
+  quickShoppingItems = [...DEFAULT_QUICK_SHOPPING_ITEMS];
+  saveQuickShoppingItems();
+  renderQuickShoppingEditList();
+  renderQuickShoppingChips();
+  showStaffToast('🔄 Articles rapides rétablis par défaut');
+}
+
+// =============================================================================
 // 14. MODULE RELEVÉ DES TEMPÉRATURES FRIGOS & FROID (HACCP v1.7.0 / v1.8.0)
 // =============================================================================
 
-// Détection d'un appareil Android (mobile ou tablette)
-function isAndroidDevice() {
-  if (typeof navigator === 'undefined') return false;
-  const ua = (navigator.userAgent || navigator.vendor || window.opera || '').toLowerCase();
-  if (ua.includes('android')) return true;
-  if (navigator.userAgentData && navigator.userAgentData.platform) {
-    if (navigator.userAgentData.platform.toLowerCase().includes('android')) return true;
-  }
-  return false;
-}
-
-// Sur Android, basculer les champs de saisie de température en clavier classique
-// (sur Android, type="number" ouvre un pavé numérique 10 touches sans touche '-',
-// ce qui bloque la saisie des températures négatives pour le congélateur).
-// Sur iOS, le comportement existant est intégralement préservé.
-function applyAndroidTemperatureKeyboardFix() {
-  if (!isAndroidDevice()) return;
-
-  const tempInputIds = ['input-temp-frigo-blanc', 'input-temp-frigo-metro', 'input-temp-congelateur'];
-  tempInputIds.forEach(id => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.type = 'text';
-      el.setAttribute('inputmode', 'text');
-      el.removeAttribute('step');
-      el.setAttribute('autocomplete', 'off');
-      el.setAttribute('autocorrect', 'off');
-      el.setAttribute('autocapitalize', 'off');
-      el.setAttribute('spellcheck', 'false');
-    }
-  });
-}
-
-// Raccourci rapide pour basculer le signe +/- du congélateur
-function toggleCongelSign() {
-  const input = document.getElementById('input-temp-congelateur');
-  if (!input) return;
-  let val = input.value.trim().replace(/[−–—]/g, '-');
-  if (!val) {
-    input.value = '-';
-  } else if (val.startsWith('-')) {
-    input.value = val.substring(1);
-  } else {
-    input.value = '-' + val;
-  }
-  input.focus();
-}
-
-// Initialisation et écouteurs ergonomiques pour la saisie des températures
+// Initialisation et écouteurs ergonomiques pour la saisie des températures (clavier décimal iOS & Android + préfixe '-' fixe Congélateur)
 function setupTemperatureInputs() {
   const congelInput = document.getElementById('input-temp-congelateur');
   if (congelInput && !congelInput.dataset.listenersAttached) {
     congelInput.dataset.listenersAttached = 'true';
-    congelInput.addEventListener('blur', () => {
-      let raw = congelInput.value.trim().replace(/\s+/g, '').replace(/[−–—]/g, '-').replace(',', '.');
-      if (!raw) return;
-      const num = parseFloat(raw);
-      if (!isNaN(num) && num > 0) {
-        congelInput.value = '-' + raw;
+    congelInput.addEventListener('input', () => {
+      // Le signe '-' étant affiché en préfixe fixe, on nettoie un éventuel '-' saisi en double
+      const cleaned = congelInput.value.replace(/[-−–—]/g, '');
+      if (cleaned !== congelInput.value) {
+        congelInput.value = cleaned;
       }
     });
   }
+}
 
-  // Clavier classique sur Android uniquement (conformément à la demande utilisateur)
-  applyAndroidTemperatureKeyboardFix();
+// Pré-remplissage rapide 1-tap depuis le dernier relevé (ou valeurs nominales)
+function prefillLastTemperatures() {
+  const inputBlanc = document.getElementById('input-temp-frigo-blanc');
+  const inputMetro = document.getElementById('input-temp-frigo-metro');
+  const inputCongel = document.getElementById('input-temp-congelateur');
+  if (!inputBlanc || !inputMetro || !inputCongel) return;
+
+  if (temperatureLogs.length > 0) {
+    const last = temperatureLogs[0];
+    inputBlanc.value = Number(last.frigoBlanc).toFixed(1);
+    inputMetro.value = Number(last.frigoMetro).toFixed(1);
+    inputCongel.value = Math.abs(Number(last.congelateur)).toFixed(1);
+    showStaffToast('⚡ Dernières valeurs pré-remplies — ajustez si besoin');
+  } else {
+    inputBlanc.value = '3.0';
+    inputMetro.value = '3.0';
+    inputCongel.value = '19.0';
+    showStaffToast('⚡ Valeurs nominales pré-remplies — ajustez si besoin');
+  }
+  if (navigator.vibrate) {
+    try { navigator.vibrate(15); } catch (e) {}
+  }
+}
+
+function isFridgeTempOk(val) {
+  return val >= 0.0 && val <= 4.0;
 }
 
 function handleTemperatureSubmit(e) {
@@ -2895,27 +3302,24 @@ function handleTemperatureSubmit(e) {
   const note = (inputNote && inputNote.value) ? inputNote.value.trim() : '';
 
   if (isNaN(valBlanc) || isNaN(valMetro) || isNaN(valCongel)) {
-    alert("Veuillez saisir les 3 températures (ex: 3.2, 3.5, -19.0).");
+    showStaffToast('⚠️ Veuillez saisir les 3 températures (ex: 3.2, 3.5, 19.0).');
     return;
   }
 
-  // Tolérance ergonomique mobile (iOS Safari n'a souvent pas de touche '-' sur le pavé numérique) :
-  // Un congélateur étant obligatoirement sous zéro, si l'utilisateur saisit '19' ou '18.5', on convertit en négatif.
+  // Le congélateur est toujours sous zéro (préfixe '-' fixe affiché dans le champ)
   if (valCongel > 0) {
     valCongel = -valCongel;
   }
 
   // Normes HACCP officielles restauration :
-  // Frigo Blanc : 0°C à +4°C (alerte si > 4.0°C)
-  // Frigo Metro : 0°C à +4°C (alerte si > 4.0°C)
-  // Congélateur : ≤ -18.0°C (alerte si > -15.0°C)
-  const isBlancOk = valBlanc <= 4.0;
-  const isMetroOk = valMetro <= 4.0;
-  const isCongelOk = valCongel <= -15.0;
+  // Frigo Blanc & Metro : 0°C à +4°C (anomalie si < 0°C ou > 4.0°C)
+  // Congélateur : ≤ -18.0°C (tolérance -18 à -15°C, alerte > -15.0°C)
+  const isBlancOk = isFridgeTempOk(valBlanc);
+  const isMetroOk = isFridgeTempOk(valMetro);
   const isGlobalCompliant = isBlancOk && isMetroOk && (valCongel <= -18.0);
 
   const now = new Date();
-  const todayIso = now.toISOString().split('T')[0];
+  const todayIso = getLocalIsoDate(now);
 
   const newLog = {
     id: 'temp_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
@@ -3006,8 +3410,8 @@ function renderTemperatureView() {
   }
 
   // Évaluation des 3 températures du dernier relevé
-  const blancOk = latest.frigoBlanc <= 4.0;
-  const metroOk = latest.frigoMetro <= 4.0;
+  const blancOk = isFridgeTempOk(latest.frigoBlanc);
+  const metroOk = isFridgeTempOk(latest.frigoMetro);
   const congelOk = latest.congelateur <= -18.0;
   const congelWarning = latest.congelateur > -18.0 && latest.congelateur <= -15.0;
 
@@ -3040,8 +3444,8 @@ function renderTemperatureView() {
   if (historyList) {
     let listHtml = '';
     temperatureLogs.forEach(log => {
-      const bOk = log.frigoBlanc <= 4.0;
-      const mOk = log.frigoMetro <= 4.0;
+      const bOk = isFridgeTempOk(log.frigoBlanc);
+      const mOk = isFridgeTempOk(log.frigoMetro);
       const cOk = log.congelateur <= -18.0;
       const isAlert = !bOk || !mOk || !cOk;
 
@@ -3108,8 +3512,14 @@ function updateTemperatureBadge() {
   const badge = document.getElementById('badge-nav-temp');
   if (!badge) return;
 
-  const todayIso = new Date().toISOString().split('T')[0];
-  const logsToday = temperatureLogs.filter(l => (l.date === todayIso) || (l.createdAt && l.createdAt.startsWith(todayIso)));
+  const todayIso = getLocalIsoDate();
+  const logsToday = temperatureLogs.filter(l => {
+    if (l.date === todayIso) return true;
+    if (l.createdAt) {
+      return getLocalIsoDate(new Date(l.createdAt)) === todayIso;
+    }
+    return false;
+  });
 
   if (logsToday.length === 0) {
     // Aucun relevé fait aujourd'hui : rappel orange pour l'équipe
@@ -3117,21 +3527,20 @@ function updateTemperatureBadge() {
     badge.className = 'nav-badge warning';
     badge.classList.remove('hidden');
   } else {
-    // Si un relevé aujourd'hui est en alerte : badge rouge clignotant
-    const hasAlertToday = logsToday.some(l => l.frigoBlanc > 4.0 || l.frigoMetro > 4.0 || l.congelateur > -15.0);
+    // Seuils alignés avec la vue et le CSV : frigos 0 à +4°C, congélateur ≤ -18°C
+    const hasAlertToday = logsToday.some(l => !isFridgeTempOk(l.frigoBlanc) || !isFridgeTempOk(l.frigoMetro) || l.congelateur > -18.0);
     if (hasAlertToday) {
       badge.textContent = '!';
       badge.className = 'nav-badge danger';
       badge.classList.remove('hidden');
     } else {
-      // Relevé(s) effectué(s) et conformes
       badge.classList.add('hidden');
     }
   }
 }
 
 function exportTemperatureReport() {
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getLocalIsoDate();
   const nowFr = new Date().toLocaleDateString('fr-FR', {
     day: '2-digit',
     month: '2-digit',
@@ -3161,13 +3570,13 @@ function exportTemperatureReport() {
       const dateOnly = dt.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
       const timeOnly = dt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
-      const bOk = log.frigoBlanc <= 4.0;
-      const mOk = log.frigoMetro <= 4.0;
+      const bOk = isFridgeTempOk(log.frigoBlanc);
+      const mOk = isFridgeTempOk(log.frigoMetro);
       const cOk = log.congelateur <= -18.0;
       const isGlobal = bOk && mOk && cOk;
 
-      const statutBlanc = bOk ? 'Conforme (0 à +4°C)' : 'NON CONFORME (> +4°C)';
-      const statutMetro = mOk ? 'Conforme (0 à +4°C)' : 'NON CONFORME (> +4°C)';
+      const statutBlanc = bOk ? 'Conforme (0 à +4°C)' : (log.frigoBlanc < 0 ? 'NON CONFORME (< 0°C)' : 'NON CONFORME (> +4°C)');
+      const statutMetro = mOk ? 'Conforme (0 à +4°C)' : (log.frigoMetro < 0 ? 'NON CONFORME (< 0°C)' : 'NON CONFORME (> +4°C)');
       const statutCongel = cOk ? 'Conforme (≤ -18°C)' : (log.congelateur <= -15.0 ? 'Tolérance (-15°C à -18°C)' : 'NON CONFORME (> -15°C)');
       const statutGlobal = isGlobal ? 'CONFORME' : 'ANOMALIE';
 
@@ -3207,14 +3616,21 @@ function goToTodayCalendar() {
   const now = new Date();
   currentCalendarMonth = now.getMonth();
   currentCalendarYear = now.getFullYear();
-  selectedCalendarDate = now.toISOString().split('T')[0];
+  selectedCalendarDate = getLocalIsoDate(now);
+  calendarAgendaMode = 'day';
   renderCalendarMonth();
   renderAgendaForSelectedDate();
 }
 
 function selectCalendarDate(dateStr) {
   selectedCalendarDate = dateStr;
+  calendarAgendaMode = 'day';
   renderCalendarMonth();
+  renderAgendaForSelectedDate();
+}
+
+function switchCalendarAgendaMode(mode) {
+  calendarAgendaMode = (mode === 'upcoming') ? 'upcoming' : 'day';
   renderAgendaForSelectedDate();
 }
 
@@ -3236,7 +3652,7 @@ function renderCalendarMonth() {
   const daysInMonth = new Date(currentCalendarYear, currentCalendarMonth + 1, 0).getDate();
   const prevMonthDays = new Date(currentCalendarYear, currentCalendarMonth, 0).getDate();
 
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getLocalIsoDate();
 
   let html = '';
 
@@ -3259,16 +3675,21 @@ function renderCalendarMonth() {
     const isToday = cellDateIso === todayIso;
     const isSelected = cellDateIso === selectedCalendarDate;
 
-    // Badges / indicateurs d'événements et réservations
+    // Badges / indicateurs d'événements et réservations + couverts
     const itemsOnDay = calendarItems.filter(item => item.date === cellDateIso);
     const hasEvent = itemsOnDay.some(item => item.type === 'event');
-    const hasBooking = itemsOnDay.some(item => item.type === 'booking');
+    const bookingsOnDay = itemsOnDay.filter(item => item.type === 'booking');
+    const totalCovers = bookingsOnDay.reduce((sum, b) => sum + (parseInt(b.guests, 10) || 0), 0);
 
     let badgeDotsHtml = '';
-    if (hasEvent || hasBooking) {
+    if (hasEvent || bookingsOnDay.length > 0) {
       badgeDotsHtml += '<div class="day-badges-row">';
       if (hasEvent) badgeDotsHtml += '<span class="dot-badge event" title="Événement"></span>';
-      if (hasBooking) badgeDotsHtml += '<span class="dot-badge booking" title="Réservation"></span>';
+      if (bookingsOnDay.length > 0) {
+        badgeDotsHtml += totalCovers > 0
+          ? `<span class="day-covers-mini" title="${totalCovers} couverts">${totalCovers}p</span>`
+          : '<span class="dot-badge booking" title="Réservation"></span>';
+      }
       badgeDotsHtml += '</div>';
     }
 
@@ -3298,12 +3719,134 @@ function renderCalendarMonth() {
   grid.innerHTML = html;
 }
 
+function buildAgendaItemCardHtml(item) {
+  const isBooking = item.type === 'booking';
+  const cardClass = isBooking ? 'is-booking' : 'is-event';
+  const typeLabel = isBooking ? '👥 Réservation' : '🎉 Événement';
+  const tagClass = isBooking ? 'booking' : 'event';
+  const timeDisplay = item.time ? `<div class="agenda-item-time"><i class="fa-regular fa-clock"></i> ${escapeHtml(item.time)}</div>` : '';
+
+  let contentHtml = '';
+  if (isBooking) {
+    const cleanPhone = (item.phone || '').replace(/\s+/g, '');
+    const phoneHtml = item.phone ? `
+      <a href="tel:${cleanPhone}" class="btn-call-guest" title="Appeler ce client">
+        <i class="fa-solid fa-phone"></i> ${escapeHtml(item.phone)}
+      </a>
+    ` : '';
+
+    contentHtml = `
+      <div class="agenda-item-main">
+        <div class="agenda-item-title">${escapeHtml(item.name || 'Client')}</div>
+        ${item.desc ? `<div class="agenda-item-desc">${escapeHtml(item.desc)}</div>` : ''}
+        <div class="agenda-booking-meta">
+          <span class="booking-guests-pill"><i class="fa-solid fa-users"></i> ${escapeHtml(String(item.guests || '1'))} pers.</span>
+          ${phoneHtml}
+        </div>
+      </div>
+    `;
+  } else {
+    contentHtml = `
+      <div class="agenda-item-main">
+        <div class="agenda-item-title">${escapeHtml(item.desc || 'Événement')}</div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="agenda-item-card ${cardClass}" id="cal-item-${item.id}">
+      <div class="agenda-item-top">
+        <span class="agenda-item-type-tag ${tagClass}">${typeLabel}</span>
+        ${timeDisplay}
+      </div>
+      ${contentHtml}
+      <div class="agenda-item-actions">
+        <button type="button" class="btn-edit-agenda-item" onclick="openEditCalendarModal('${item.id}')" title="Modifier cette entrée">
+          <i class="fa-solid fa-pen-to-square"></i> Modifier
+        </button>
+        <button type="button" class="btn-delete-agenda-item" onclick="deleteCalendarItem('${item.id}')" title="Supprimer cette entrée" aria-label="Supprimer">
+          <i class="fa-solid fa-trash-can"></i>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function renderAgendaForSelectedDate() {
   const titleEl = document.getElementById('agenda-date-title');
   const countBadge = document.getElementById('agenda-count-badge');
+  const coversBadge = document.getElementById('agenda-covers-badge');
   const listEl = document.getElementById('agenda-items-list');
+  const btnDay = document.getElementById('btn-agenda-mode-day');
+  const btnUpcoming = document.getElementById('btn-agenda-mode-upcoming');
+  const upcomingPill = document.getElementById('upcoming-count-pill');
   if (!listEl) return;
 
+  if (btnDay) btnDay.classList.toggle('active', calendarAgendaMode === 'day');
+  if (btnUpcoming) btnUpcoming.classList.toggle('active', calendarAgendaMode === 'upcoming');
+
+  // Calcul des entrées sur les 7 prochains jours pour le badge "À venir"
+  const todayIso = getLocalIsoDate();
+  const limitDate = new Date();
+  limitDate.setDate(limitDate.getDate() + 7);
+  const limitIso = getLocalIsoDate(limitDate);
+  const upcomingItems = calendarItems
+    .filter(item => item.date >= todayIso && item.date <= limitIso)
+    .sort((a, b) => (a.date + (a.time || '99:99')).localeCompare(b.date + (b.time || '99:99')));
+
+  if (upcomingPill) {
+    if (upcomingItems.length > 0) {
+      upcomingPill.textContent = upcomingItems.length;
+      upcomingPill.classList.remove('hidden');
+    } else {
+      upcomingPill.classList.add('hidden');
+    }
+  }
+
+  // MODE "À VENIR (7 JOURS)"
+  if (calendarAgendaMode === 'upcoming') {
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-calendar-week text-gold"></i> 7 prochains jours`;
+    if (countBadge) countBadge.textContent = `${upcomingItems.length} entrée${upcomingItems.length > 1 ? 's' : ''}`;
+    const totalCoversUp = upcomingItems
+      .filter(i => i.type === 'booking')
+      .reduce((sum, b) => sum + (parseInt(b.guests, 10) || 0), 0);
+    if (coversBadge) {
+      if (totalCoversUp > 0) {
+        coversBadge.innerHTML = `<i class="fa-solid fa-users"></i> ${totalCoversUp} pers.`;
+        coversBadge.classList.remove('hidden');
+      } else {
+        coversBadge.classList.add('hidden');
+      }
+    }
+
+    if (upcomingItems.length === 0) {
+      listEl.innerHTML = `
+        <div class="agenda-empty-state">
+          <i class="fa-regular fa-calendar-check"></i>
+          <p><strong>Rien de prévu dans les 7 prochains jours</strong></p>
+          <span style="font-size:0.75rem; color:var(--text-muted);">Appuyez sur "+ Ajouter" en haut pour enregistrer une réservation ou un événement.</span>
+        </div>
+      `;
+      return;
+    }
+
+    let html = '';
+    let lastDate = '';
+    upcomingItems.forEach(item => {
+      if (item.date !== lastDate) {
+        lastDate = item.date;
+        const p = item.date.split('-');
+        const dObj = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10));
+        const label = dObj.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+        html += `<div class="upcoming-day-divider">${item.date === todayIso ? "Aujourd'hui — " : ''}${label}</div>`;
+      }
+      html += buildAgendaItemCardHtml(item);
+    });
+    listEl.innerHTML = html;
+    return;
+  }
+
+  // MODE "JOUR SÉLECTIONNÉ"
   const parts = selectedCalendarDate.split('-');
   const selectedDateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
   const fullDateFr = selectedDateObj.toLocaleDateString('fr-FR', {
@@ -3323,72 +3866,30 @@ function renderAgendaForSelectedDate() {
     countBadge.textContent = `${items.length} entrée${items.length > 1 ? 's' : ''}`;
   }
 
+  const totalCovers = items
+    .filter(i => i.type === 'booking')
+    .reduce((sum, b) => sum + (parseInt(b.guests, 10) || 0), 0);
+  if (coversBadge) {
+    if (totalCovers > 0) {
+      coversBadge.innerHTML = `<i class="fa-solid fa-users"></i> ${totalCovers} couverts`;
+      coversBadge.classList.remove('hidden');
+    } else {
+      coversBadge.classList.add('hidden');
+    }
+  }
+
   if (items.length === 0) {
     listEl.innerHTML = `
       <div class="agenda-empty-state">
         <i class="fa-regular fa-calendar-plus"></i>
         <p><strong>Aucun événement ni réservation</strong></p>
-        <span style="font-size:0.75rem; color:var(--text-muted);">Cliquez sur "+ Nouveau" ci-dessus pour planifier une réservation ou noter un événement.</span>
+        <span style="font-size:0.75rem; color:var(--text-muted);">Appuyez sur "+ Ajouter" en haut pour planifier une réservation ou noter un événement.</span>
       </div>
     `;
     return;
   }
 
-  let html = '';
-  items.forEach(item => {
-    const isBooking = item.type === 'booking';
-    const cardClass = isBooking ? 'is-booking' : 'is-event';
-    const typeLabel = isBooking ? '👥 Réservation' : '🎉 Événement';
-    const tagClass = isBooking ? 'booking' : 'event';
-    const timeDisplay = item.time ? `<div class="agenda-item-time"><i class="fa-regular fa-clock"></i> ${escapeHtml(item.time)}</div>` : '';
-
-    let contentHtml = '';
-    if (isBooking) {
-      const cleanPhone = (item.phone || '').replace(/\s+/g, '');
-      const phoneHtml = item.phone ? `
-        <a href="tel:${cleanPhone}" class="btn-call-guest" title="Appeler ce client">
-          <i class="fa-solid fa-phone"></i> ${escapeHtml(item.phone)}
-        </a>
-      ` : '';
-
-      contentHtml = `
-        <div class="agenda-item-main">
-          <div class="agenda-item-title">${escapeHtml(item.name || 'Client')}</div>
-          ${item.desc ? `<div class="agenda-item-desc">${escapeHtml(item.desc)}</div>` : ''}
-          <div class="agenda-booking-meta">
-            <span class="booking-guests-pill"><i class="fa-solid fa-users"></i> ${escapeHtml(String(item.guests || '1'))} pers.</span>
-            ${phoneHtml}
-          </div>
-        </div>
-      `;
-    } else {
-      contentHtml = `
-        <div class="agenda-item-main">
-          <div class="agenda-item-title">${escapeHtml(item.desc || 'Événement')}</div>
-        </div>
-      `;
-    }
-
-    html += `
-      <div class="agenda-item-card ${cardClass}" id="cal-item-${item.id}">
-        <div class="agenda-item-top">
-          <span class="agenda-item-type-tag ${tagClass}">${typeLabel}</span>
-          ${timeDisplay}
-        </div>
-        ${contentHtml}
-        <div class="agenda-item-actions">
-          <button type="button" class="btn-edit-agenda-item" onclick="openEditCalendarModal('${item.id}')" title="Modifier cette entrée">
-            <i class="fa-solid fa-pen-to-square"></i> Modifier
-          </button>
-          <button type="button" class="btn-delete-agenda-item" onclick="deleteCalendarItem('${item.id}')" title="Supprimer cette entrée">
-            <i class="fa-solid fa-trash-can"></i>
-          </button>
-        </div>
-      </div>
-    `;
-  });
-
-  listEl.innerHTML = html;
+  listEl.innerHTML = items.map(buildAgendaItemCardHtml).join('');
 }
 
 function openCalendarModal(defaultDate) {
@@ -3410,7 +3911,7 @@ function openCalendarModal(defaultDate) {
   const descInput = document.getElementById('input-cal-desc');
 
   if (dateInput) {
-    dateInput.value = defaultDate || selectedCalendarDate || new Date().toISOString().split('T')[0];
+    dateInput.value = defaultDate || selectedCalendarDate || getLocalIsoDate();
   }
   if (timeInput) timeInput.value = '';
   if (nameInput) nameInput.value = '';
@@ -3460,7 +3961,7 @@ function openEditCalendarModal(itemId) {
   const guestsInput = document.getElementById('input-cal-guests');
   const phoneInput = document.getElementById('input-cal-phone');
 
-  if (dateInput) dateInput.value = item.date || selectedCalendarDate || new Date().toISOString().split('T')[0];
+  if (dateInput) dateInput.value = item.date || selectedCalendarDate || getLocalIsoDate();
   if (timeInput) timeInput.value = item.time || '';
   if (descInput) descInput.value = item.desc || '';
   if (nameInput) nameInput.value = item.name || '';
@@ -3518,7 +4019,7 @@ function handleCalendarSubmit(e) {
   const guestsInput = document.getElementById('input-cal-guests');
   const phoneInput = document.getElementById('input-cal-phone');
 
-  const dateVal = (dateInput && dateInput.value) ? dateInput.value : (selectedCalendarDate || new Date().toISOString().split('T')[0]);
+  const dateVal = (dateInput && dateInput.value) ? dateInput.value : (selectedCalendarDate || getLocalIsoDate());
   const timeVal = (timeInput && timeInput.value) ? timeInput.value.trim() : '';
   let descVal = (descInput && descInput.value) ? descInput.value.trim() : '';
 
@@ -3532,16 +4033,17 @@ function handleCalendarSubmit(e) {
     phoneVal = (phoneInput && phoneInput.value) ? phoneInput.value.trim() : '';
 
     if (!nameVal && !descVal) {
-      nameVal = 'Réservation';
-      descVal = 'Réservation';
+      showStaffToast('⚠️ Renseignez au moins un nom ou une note pour cette réservation.');
+      if (nameInput) nameInput.focus();
+      return;
     } else if (!nameVal) {
-      nameVal = descVal || 'Réservation';
-    } else if (!descVal) {
-      descVal = `Réservation ${nameVal}`;
+      nameVal = descVal;
     }
   } else {
     if (!descVal) {
-      descVal = 'Événement';
+      showStaffToast("⚠️ Renseignez une description pour l'événement.");
+      if (descInput) descInput.focus();
+      return;
     }
   }
 
@@ -3672,7 +4174,7 @@ function updateCalendarBadge() {
   const badge = document.getElementById('badge-nav-calendar');
   if (!badge) return;
 
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getLocalIsoDate();
   const countToday = calendarItems.filter(i => i.date === todayIso).length;
 
   if (countToday > 0) {
@@ -3714,6 +4216,19 @@ let lightsStatus = {};
 let lightsPollingTimer = null;
 let lightsIsInteracting = false;
 let lightsConnectionState = 'checking'; // 'online' | 'offline' | 'checking'
+let lightsRenderedSignature = '';
+
+function fetchWithTimeout(url, options = {}, timeoutMs = 3000) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer = null;
+  if (controller) {
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+    options = { ...options, signal: controller.signal };
+  }
+  return fetch(url, options).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 document.addEventListener('pointerup', () => { lightsIsInteracting = false; });
 document.addEventListener('pointercancel', () => { lightsIsInteracting = false; });
@@ -4058,11 +4573,16 @@ function updateLightsConnectionBadge(state, message) {
   lightsConnectionState = state;
   const pill = document.getElementById('lights-status-pill');
   const label = document.getElementById('lights-status-label');
+  const offlineBanner = document.getElementById('lights-offline-banner');
 
   if (pill) {
     pill.classList.remove('offline', 'checking');
     if (state === 'offline') pill.classList.add('offline');
     else if (state === 'checking') pill.classList.add('checking');
+  }
+
+  if (offlineBanner) {
+    offlineBanner.classList.toggle('hidden', state !== 'offline');
   }
 
   if (label) {
@@ -4083,7 +4603,7 @@ async function fetchLightsData() {
   // 1. Récupération des devices si la liste n'est pas encore en mémoire
   if (!lightsDevices || lightsDevices.length === 0) {
     try {
-      const resDevs = await fetch(`${baseUrl}/api/devices`, { signal: AbortSignal.timeout(3000) });
+      const resDevs = await fetchWithTimeout(`${baseUrl}/api/devices`, {}, 3000);
       if (resDevs.ok) {
         lightsDevices = await resDevs.json();
       }
@@ -4096,7 +4616,7 @@ async function fetchLightsData() {
 
   // 2. Récupération des statuts en direct
   try {
-    const resStatus = await fetch(`${baseUrl}/api/status`, { signal: AbortSignal.timeout(3000) });
+    const resStatus = await fetchWithTimeout(`${baseUrl}/api/status`, {}, 3000);
     if (resStatus.ok) {
       lightsStatus = await resStatus.json();
       updateLightsConnectionBadge('online', 'En ligne (Raspberry Pi)');
@@ -4153,108 +4673,165 @@ function renderLightsSections() {
   if (!container) return;
 
   const devsToRender = (lightsDevices && lightsDevices.length > 0) ? lightsDevices : DEFAULT_LIGHTS_DEVICES;
-  let html = '';
+  const signature = devsToRender.map(d => `${d.id}:${d.kind}:${d.name}`).join('|');
 
-  for (const sec of LIGHTS_SECTIONS) {
-    const devs = devsToRender.filter(d => d.kind === sec.kind);
-    if (!devs.length) continue;
-
-    html += `
-      <div class="lights-section">
-        <div class="lights-section-title">
-          <i class="${sec.icon}"></i> ${sec.title}
-        </div>
-        <div class="lights-grid">
-    `;
-
-    for (const d of devs) {
-      const s = lightsStatus[d.id] || {};
-      const isOn = s.on === true;
-      const isOffline = s.offline === true;
-      const cardClass = `light-card ${isOn ? 'is-on' : 'is-off'} ${isOffline ? 'is-offline' : ''}`;
-
-      let statusBadge = '';
-      if (isOffline) {
-        statusBadge = `<span class="light-badge-state offline"><i class="fa-solid fa-triangle-exclamation"></i> Injoignable</span>`;
-      }
-
-      let btnPowerClass = isOffline ? '' : (isOn ? 'is-on' : 'is-off');
-      let btnPowerText = isOffline ? 'Injoignable' : (isOn ? 'ÉTEINDRE' : 'ALLUMER');
-      let btnPowerIcon = isOn ? 'fa-solid fa-power-off' : 'fa-regular fa-lightbulb';
+  // 1. Construction initiale du squelette DOM uniquement si la liste d'appareils a changé (zéro flash toutes les 3s)
+  if (lightsRenderedSignature !== signature || !container.children.length) {
+    let html = '';
+    for (const sec of LIGHTS_SECTIONS) {
+      const devs = devsToRender.filter(d => d.kind === sec.kind);
+      if (!devs.length) continue;
 
       html += `
-        <div class="${cardClass}" id="card-light-${d.id}">
-          <div class="light-card-top">
-            <span class="light-card-name" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</span>
-            ${statusBadge}
+        <div class="lights-section">
+          <div class="lights-section-title">
+            <i class="${sec.icon}"></i> ${sec.title}
           </div>
-
-          <button type="button" class="btn-light-power ${btnPowerClass}" 
-            onclick="actLight('${d.id}', 'toggle')" 
-            ${isOffline ? 'disabled' : ''}>
-            <i class="${btnPowerIcon}"></i>
-            <span>${btnPowerText}</span>
-          </button>
+          <div class="lights-grid">
       `;
 
-      // Variateur de luminosité (Vintage & Yeelight)
-      if (!isOffline && (sec.kind === 'vintage' || sec.kind === 'yeelight')) {
-        const bri = typeof s.bri === 'number' ? s.bri : 50;
+      for (const d of devs) {
         html += `
-          <div class="light-slider-row">
-            <i class="fa-solid fa-sun light-slider-icon"></i>
-            <input type="range" min="1" max="100" value="${bri}" 
-              class="light-range-slider"
-              onpointerdown="lightsIsInteracting=true"
-              oninput="const el = document.getElementById('bri-val-${d.id}'); if (el) el.textContent = this.value + '%';"
-              onchange="setLightBri('${d.id}', this.value)">
-            <span class="light-slider-val" id="bri-val-${d.id}">${bri}%</span>
-          </div>
-        `;
-      }
+          <div class="light-card is-off" id="card-light-${d.id}">
+            <div class="light-card-top">
+              <span class="light-card-name" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</span>
+              <span class="light-badge-state off" id="badge-light-${d.id}">Éteint</span>
+            </div>
 
-      // Palette de couleur (Yeelight)
-      if (!isOffline && sec.kind === 'yeelight') {
-        const hex = rgbToHex(s.rgb || 0xffffff);
+            <button type="button" class="btn-light-power is-off" id="btn-power-${d.id}" onclick="actLight('${d.id}', 'toggle')">
+              <i class="fa-regular fa-lightbulb" id="icon-power-${d.id}"></i>
+              <span id="label-power-${d.id}">ALLUMER</span>
+            </button>
+        `;
+
+        if (sec.kind === 'vintage' || sec.kind === 'yeelight') {
+          html += `
+            <div class="light-slider-row" id="slider-row-${d.id}">
+              <i class="fa-solid fa-sun light-slider-icon"></i>
+              <input type="range" min="1" max="100" value="50"
+                id="bri-input-${d.id}"
+                class="light-range-slider"
+                onpointerdown="lightsIsInteracting=true"
+                oninput="const el = document.getElementById('bri-val-${d.id}'); if (el) el.textContent = this.value + '%';"
+                onchange="setLightBri('${d.id}', this.value)">
+              <span class="light-slider-val" id="bri-val-${d.id}">50%</span>
+            </div>
+          `;
+        }
+
+        if (sec.kind === 'yeelight') {
+          html += `
+            <div class="light-color-row" id="color-row-${d.id}">
+              <input type="color" value="#ffffff"
+                id="color-input-${d.id}"
+                class="light-color-input"
+                title="Choisir une couleur"
+                onfocus="lightsIsInteracting=true"
+                onblur="lightsIsInteracting=false"
+                onchange="setLightRgb('${d.id}', this.value)">
+              <div class="light-color-presets">
+                <button type="button" class="color-swatch-btn" style="background:#ffb74d;" title="Ambre chaleureux" aria-label="Ambre chaleureux" onclick="setLightRgb('${d.id}', '#ffb74d')"></button>
+                <button type="button" class="color-swatch-btn" style="background:#fff3e0;" title="Blanc doux" aria-label="Blanc doux" onclick="setLightRgb('${d.id}', '#fff3e0')"></button>
+                <button type="button" class="color-swatch-btn" style="background:#38bdf8;" title="Bleu nuit" aria-label="Bleu nuit" onclick="setLightRgb('${d.id}', '#38bdf8')"></button>
+                <button type="button" class="color-swatch-btn" style="background:#f43f5e;" title="Rouge BOB" aria-label="Rouge BOB" onclick="setLightRgb('${d.id}', '#f43f5e')"></button>
+                <button type="button" class="color-swatch-btn" style="background:#a855f7;" title="Violet tamisé" aria-label="Violet tamisé" onclick="setLightRgb('${d.id}', '#a855f7')"></button>
+              </div>
+            </div>
+          `;
+        }
+
         html += `
-          <div class="light-color-row">
-            <input type="color" value="${hex}" 
-              class="light-color-input" 
-              title="Choisir une couleur"
-              onchange="setLightRgb('${d.id}', this.value)">
-            <div class="light-color-presets">
-              <button type="button" class="color-swatch-btn" style="background:#ffb74d;" title="Ambre chaleureux" onclick="setLightRgb('${d.id}', '#ffb74d')"></button>
-              <button type="button" class="color-swatch-btn" style="background:#fff3e0;" title="Blanc doux" onclick="setLightRgb('${d.id}', '#fff3e0')"></button>
-              <button type="button" class="color-swatch-btn" style="background:#38bdf8;" title="Bleu nuit" onclick="setLightRgb('${d.id}', '#38bdf8')"></button>
-              <button type="button" class="color-swatch-btn" style="background:#f43f5e;" title="Rouge BOB" onclick="setLightRgb('${d.id}', '#f43f5e')"></button>
-              <button type="button" class="color-swatch-btn" style="background:#a855f7;" title="Violet tamisé" onclick="setLightRgb('${d.id}', '#a855f7')"></button>
+            <div class="light-offline-info hidden" id="offline-info-${d.id}">
+              <span class="light-last-seen" id="last-seen-${d.id}">Jamais connecté</span>
+              <button type="button" class="btn-light-retry" onclick="retryLightConnection('${d.id}')">
+                <i class="fa-solid fa-arrows-rotate"></i> Réessayer
+              </button>
             </div>
           </div>
         `;
       }
 
-      // Statut hors-ligne et bouton retry
-      if (isOffline) {
-        const seen = (s.age_s !== null && s.age_s !== undefined)
-          ? `Vu il y a ${Math.floor(s.age_s / 60) > 0 ? Math.floor(s.age_s / 60) + ' min' : s.age_s + ' s'}`
-          : 'Jamais connecté';
-        html += `
-          <div class="light-offline-info">
-            <span class="light-last-seen">${seen}</span>
-            <button type="button" class="btn-light-retry" onclick="retryLightConnection('${d.id}')">
-              <i class="fa-solid fa-arrows-rotate"></i> Réessayer
-            </button>
-          </div>
-        `;
-      }
-
-      html += `</div>`; // .light-card
+      html += `</div></div>`;
     }
 
-    html += `</div></div>`; // .lights-grid + .lights-section
+    container.innerHTML = html;
+    lightsRenderedSignature = signature;
   }
 
-  container.innerHTML = html;
+  // 2. Mise à jour chirurgicale des états existants (sans détruire les contrôles actifs)
+  for (const d of devsToRender) {
+    const s = lightsStatus[d.id] || {};
+    const isOn = s.on === true;
+    const isOffline = s.offline === true;
+
+    const card = document.getElementById(`card-light-${d.id}`);
+    if (card) {
+      card.classList.toggle('is-on', isOn && !isOffline);
+      card.classList.toggle('is-off', !isOn || isOffline);
+      card.classList.toggle('is-offline', isOffline);
+    }
+
+    const badge = document.getElementById(`badge-light-${d.id}`);
+    if (badge) {
+      if (isOffline) {
+        badge.className = 'light-badge-state offline';
+        badge.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Hors-ligne';
+      } else if (isOn) {
+        badge.className = 'light-badge-state on';
+        badge.textContent = 'Allumé';
+      } else {
+        badge.className = 'light-badge-state off';
+        badge.textContent = 'Éteint';
+      }
+    }
+
+    const btn = document.getElementById(`btn-power-${d.id}`);
+    const icon = document.getElementById(`icon-power-${d.id}`);
+    const label = document.getElementById(`label-power-${d.id}`);
+    if (btn) {
+      btn.disabled = isOffline;
+      btn.className = `btn-light-power ${isOffline ? '' : (isOn ? 'is-on' : 'is-off')}`;
+    }
+    if (icon) {
+      icon.className = isOn ? 'fa-solid fa-power-off' : 'fa-regular fa-lightbulb';
+    }
+    if (label) {
+      label.textContent = isOffline ? 'Injoignable' : (isOn ? 'ÉTEINDRE' : 'ALLUMER');
+    }
+
+    const sliderRow = document.getElementById(`slider-row-${d.id}`);
+    if (sliderRow) {
+      sliderRow.classList.toggle('hidden', isOffline);
+      if (!isOffline) {
+        const bri = typeof s.bri === 'number' ? s.bri : 50;
+        const sliderInput = document.getElementById(`bri-input-${d.id}`);
+        const briVal = document.getElementById(`bri-val-${d.id}`);
+        if (sliderInput && document.activeElement !== sliderInput) sliderInput.value = bri;
+        if (briVal) briVal.textContent = bri + '%';
+      }
+    }
+
+    const colorRow = document.getElementById(`color-row-${d.id}`);
+    if (colorRow) {
+      colorRow.classList.toggle('hidden', isOffline);
+      if (!isOffline) {
+        const hex = rgbToHex(s.rgb || 0xffffff);
+        const colorInput = document.getElementById(`color-input-${d.id}`);
+        if (colorInput && document.activeElement !== colorInput) colorInput.value = hex;
+      }
+    }
+
+    const offlineInfo = document.getElementById(`offline-info-${d.id}`);
+    const lastSeenEl = document.getElementById(`last-seen-${d.id}`);
+    if (offlineInfo) {
+      offlineInfo.classList.toggle('hidden', !isOffline);
+      if (isOffline && lastSeenEl) {
+        lastSeenEl.textContent = (s.age_s !== null && s.age_s !== undefined)
+          ? `Vu il y a ${Math.floor(s.age_s / 60) > 0 ? Math.floor(s.age_s / 60) + ' min' : s.age_s + ' s'}`
+          : 'Jamais connecté';
+      }
+    }
+  }
 }
 
 async function actLight(id, action, qs = '') {
@@ -4296,6 +4873,23 @@ async function retryLightConnection(id) {
   } catch (e) {
     console.error(e);
   }
+}
+
+async function confirmBarOpenLights() {
+  if (!confirm("Allumer l'éclairage d'ouverture du bar (salle, comptoir, mezzanine et vitrines en ligne) ?")) return;
+  const baseUrl = getLightsServerUrl();
+  const devs = (lightsDevices && lightsDevices.length > 0) ? lightsDevices : DEFAULT_LIGHTS_DEVICES;
+
+  showStaffToast("☀️ Allumage de l'ambiance d'ouverture...");
+  for (const d of devs) {
+    if (d.id === 'ext') continue; // Ne pas allumer la terrasse par défaut en journée
+    const s = lightsStatus[d.id] || {};
+    if (s.offline) continue;
+    fetch(`${baseUrl}/api/dev/${d.id}/on`, { mode: 'no-cors' }).catch(() => {});
+    if (lightsStatus[d.id]) lightsStatus[d.id].on = true;
+  }
+  renderLightsSections();
+  setTimeout(fetchLightsData, 800);
 }
 
 async function confirmAllLightsOff() {
@@ -4361,8 +4955,8 @@ function renderChecklistView() {
   const closeDone = closeItems.filter(i => i.checked).length;
   const closeTotal = closeItems.length;
 
-  if (subOpen) subOpen.textContent = `${openDone}/${openTotal} fait${openDone > 1 ? 's' : ''}`;
-  if (subClose) subClose.textContent = `${closeDone}/${closeTotal} fait${closeDone > 1 ? 's' : ''}`;
+  if (subOpen) subOpen.textContent = `${openDone}/${openTotal}`;
+  if (subClose) subClose.textContent = `${closeDone}/${closeTotal}`;
 
   if (btnOpen) {
     if (currentChecklistType === 'open') btnOpen.classList.add('active');
@@ -4379,10 +4973,10 @@ function renderChecklistView() {
   const pct = currentTotal > 0 ? Math.round((currentDone / currentTotal) * 100) : 0;
 
   if (activeHeading) {
-    activeHeading.textContent = (currentChecklistType === 'open') ? "☀️ Checklist d'Ouverture" : "🌙 Checklist de Fermeture";
+    activeHeading.textContent = (currentChecklistType === 'open') ? "☀️ Ouverture" : "🌙 Fermeture";
   }
   if (activePercentage) {
-    activePercentage.textContent = `${pct}% réalisé (${currentDone}/${currentTotal})`;
+    activePercentage.textContent = `${pct}% réalisé`;
   }
   if (progressBadge) {
     progressBadge.textContent = `${currentDone} / ${currentTotal} fait${currentDone > 1 ? 's' : ''}`;
@@ -4422,6 +5016,19 @@ function renderChecklistView() {
       } catch (e) {}
     }
 
+    // Lien rapide contextuel vers l'onglet métier concerné
+    const lowerText = (item.text || '').toLowerCase();
+    let jumpBtnHtml = '';
+    if (!isChecked) {
+      if (lowerText.includes('lumi')) {
+        jumpBtnHtml = `<button type="button" class="btn-checklist-jump" onclick="event.stopPropagation(); switchStaffView('lights')" title="Ouvrir l'onglet Lumières"><i class="fa-solid fa-lightbulb"></i> Ouvrir</button>`;
+      } else if (lowerText.includes('température') || lowerText.includes('frigo')) {
+        jumpBtnHtml = `<button type="button" class="btn-checklist-jump" onclick="event.stopPropagation(); switchStaffView('temperature')" title="Ouvrir les Températures"><i class="fa-solid fa-temperature-half"></i> Ouvrir</button>`;
+      } else if (lowerText.includes('dlc')) {
+        jumpBtnHtml = `<button type="button" class="btn-checklist-jump" onclick="event.stopPropagation(); switchStaffView('dlc')" title="Ouvrir les DLC"><i class="fa-solid fa-layer-group"></i> Ouvrir</button>`;
+      }
+    }
+
     html += `
       <div class="checklist-item-card ${isChecked ? 'is-checked' : ''}" onclick="toggleChecklistItem('${item.id}')">
         <button type="button" class="checklist-checkbox-btn" aria-label="Cocher tâche">
@@ -4431,7 +5038,7 @@ function renderChecklistView() {
           <span class="checklist-item-text">${escapeHtml(item.text)}</span>
           ${timeMeta ? `<span class="checklist-item-meta"><i class="fa-regular fa-clock"></i> ${timeMeta}</span>` : ''}
         </div>
-        <span class="checklist-item-tag">${isChecked ? 'Fait' : 'À faire'}</span>
+        ${jumpBtnHtml || `<span class="checklist-item-tag">${isChecked ? 'Fait' : 'À faire'}</span>`}
       </div>
     `;
   });
@@ -4443,7 +5050,10 @@ function toggleChecklistItem(itemId) {
   const item = checklistItems.find(i => i.id === itemId);
   if (!item) return;
 
-  item.checked = !item.checked;
+  const wasChecked = !!item.checked;
+  const previousCheckedAt = item.checkedAt || null;
+
+  item.checked = !wasChecked;
   item.checkedAt = item.checked ? new Date().toISOString() : null;
 
   try {
@@ -4462,6 +5072,27 @@ function toggleChecklistItem(itemId) {
 
   if (navigator.vibrate) {
     try { navigator.vibrate(20); } catch (e) {}
+  }
+
+  // Anti faux-clic : si l'utilisateur vient de décocher par erreur, proposer "Annuler" 5s
+  if (wasChecked) {
+    showStaffToast('Tâche décochée', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        item.checked = true;
+        item.checkedAt = previousCheckedAt || new Date().toISOString();
+        try {
+          localStorage.setItem(STORAGE_KEYS.CHECKLIST, JSON.stringify(checklistItems));
+        } catch (e) {}
+        if (db) {
+          db.collection('checklist_items').doc(itemId).set(item, { merge: true }).catch(() => {});
+        }
+        renderChecklistView();
+        updateChecklistBadge();
+      }
+    });
+    return;
   }
 
   // Toast d'encouragement si 100% terminé

@@ -1,5 +1,6 @@
-const CACHE_NAME = 'bob-dlc-cache-v2.1.2';
+const CACHE_NAME = 'bob-dlc-cache-v2.2.0';
 const ASSETS_TO_CACHE = [
+  './',
   './index.html',
   './style.css',
   './app.js',
@@ -35,13 +36,24 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Network first with fallback to cache
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  const isSameOrigin = url.origin === self.location.origin;
+
+  // Network first with cache update and fallback (ignoreSearch handles ?v=2.2.0)
   event.respondWith(
-    fetch(event.request)
+    fetch(req)
       .then((response) => {
-        // Optionnel : mettre à jour le cache
+        if (isSameOrigin && response && response.status === 200) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(req, clone).catch(() => {});
+          });
+        }
         return response;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() => caches.match(req, { ignoreSearch: true }))
   );
 });

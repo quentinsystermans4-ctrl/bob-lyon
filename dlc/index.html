@@ -2,8 +2,8 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>BOB • Suivi des DLC & Traçabilité</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>BOB • Staff Hub</title>
   <meta name="robots" content="noindex, nofollow">
   
   <!-- Polices Google : Josefin Sans & Plus Jakarta Sans -->
@@ -22,8 +22,8 @@
   <link rel="apple-touch-icon" href="../assets/logos/BOB EMBLEME B.png">
   <link rel="icon" type="image/png" href="../assets/logos/BOB EMBLEME B.png">
 
-  <!-- Feuille de style dédiée avec cache-busting v2.1.2 -->
-  <link rel="stylesheet" href="style.css?v=2.1.2">
+  <!-- Feuille de style dédiée avec cache-busting v2.2.0 -->
+  <link rel="stylesheet" href="style.css?v=2.2.0">
 </head>
 <body>
 
@@ -34,7 +34,7 @@
         <img src="../assets/logos/BOB LOGO B.svg" alt="BOB Lyon" onerror="this.src='../assets/logos/BOB LOGO B.png'">
       </div>
       <h2>Accès Équipe BOB</h2>
-      <p>Entrez le code PIN du bar pour accéder aux DLC</p>
+      <p>Entrez le code PIN du bar pour accéder au Staff Hub</p>
       
       <div class="pin-dots">
         <span class="dot" id="dot-1"></span>
@@ -78,11 +78,11 @@
           <div>
             <div class="header-title-row">
               <h1>BOB • Staff Hub</h1>
-              <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="header-version-text">v2.1.2</span></span>
+              <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="header-version-text">v2.2.0</span></span>
             </div>
             <div class="header-meta-row">
               <span class="current-date" id="live-date">Chargement...</span>
-              <span id="cloud-status-badge" class="cloud-status-badge" onclick="openSettingsModal()" title="Cliquer pour gérer la synchronisation Cloud">
+              <span id="cloud-status-badge" class="cloud-status-badge" onclick="openSettingsModal('tech')" title="Cliquer pour gérer la synchronisation Cloud">
                 <i class="fa-solid fa-cloud"></i> <span id="cloud-status-text">Connexion...</span>
               </span>
             </div>
@@ -100,22 +100,30 @@
     <div id="view-dlc" class="staff-view hidden">
       <!-- Tableau de bord / Compteurs rapides -->
       <div class="kpi-grid">
-        <div class="kpi-card kpi-red" onclick="filterByStatus('red')">
+        <div class="kpi-card kpi-red" id="kpi-card-red" onclick="filterByStatus('red')" role="button" tabindex="0">
           <div class="kpi-count" id="count-red">0</div>
           <div class="kpi-label"><i class="fa-solid fa-triangle-exclamation"></i> Périmé</div>
         </div>
-        <div class="kpi-card kpi-orange" onclick="filterByStatus('orange')">
+        <div class="kpi-card kpi-orange" id="kpi-card-orange" onclick="filterByStatus('orange')" role="button" tabindex="0">
           <div class="kpi-count" id="count-orange">0</div>
           <div class="kpi-label"><i class="fa-solid fa-clock"></i> &le; 7 jours</div>
         </div>
-        <div class="kpi-card kpi-green" onclick="filterByStatus('green')">
+        <div class="kpi-card kpi-green" id="kpi-card-green" onclick="filterByStatus('green')" role="button" tabindex="0">
           <div class="kpi-count" id="count-green">0</div>
           <div class="kpi-label"><i class="fa-solid fa-circle-check"></i> &gt; 7 jours</div>
         </div>
-        <div class="kpi-card kpi-neutral" onclick="filterByStatus('all')">
+        <div class="kpi-card kpi-neutral active" id="kpi-card-all" onclick="filterByStatus('all')" role="button" tabindex="0">
           <div class="kpi-count" id="count-total">10</div>
           <div class="kpi-label"><i class="fa-solid fa-list-check"></i> Total</div>
         </div>
+      </div>
+
+      <!-- Indicateur de filtre KPI actif -->
+      <div id="dlc-active-filter-bar" class="dlc-active-filter-bar hidden">
+        <span id="dlc-active-filter-label"><i class="fa-solid fa-filter text-gold"></i> Filtre actif</span>
+        <button type="button" class="btn-clear-filter" onclick="filterByStatus('all')">
+          <i class="fa-solid fa-xmark"></i> Tout afficher
+        </button>
       </div>
 
       <!-- Alerte critique DLC ≤ 3 jours (Alerte prioritaire J-3 pour DLC seules) -->
@@ -132,6 +140,19 @@
       <nav class="category-tabs" id="category-tabs-nav">
         <button class="tab-btn active" id="tab-all" onclick="switchCategory('all')">Tous</button>
       </nav>
+
+      <!-- Accès rapide HACCP (Archives & Export DDPP) -->
+      <div class="dlc-top-actions">
+        <button type="button" class="btn-dlc-quick-haccp" onclick="openArchivesModal()">
+          <i class="fa-solid fa-box-archive text-gold"></i> Archives (<span id="dlc-archive-count-inline">0</span>)
+        </button>
+        <button type="button" class="btn-dlc-quick-haccp" onclick="exportDlcReport()">
+          <i class="fa-solid fa-file-arrow-down text-gold"></i> Export DDPP
+        </button>
+        <button type="button" class="btn-dlc-quick-haccp btn-dlc-quick-wa" onclick="shareToWhatsAppGroup()" title="Envoyer le point DLC sur WhatsApp">
+          <i class="fa-brands fa-whatsapp"></i> WhatsApp
+        </button>
+      </div>
 
       <!-- Liste des produits -->
       <main class="products-container" id="products-list">
@@ -156,8 +177,8 @@
             <span class="shopping-count-badge" id="shopping-header-count">0 à acheter</span>
           </div>
           <div class="shopping-actions-row">
-            <button type="button" class="btn-shopping-clear" style="flex:1;justify-content:center;" onclick="clearCheckedShoppingItems()" title="Supprimer les articles déjà achetés">
-              <i class="fa-solid fa-broom"></i> Nettoyer les articles achetés
+            <button type="button" class="btn-shopping-clear" id="btn-shopping-clear" style="flex:1;justify-content:center;" onclick="clearCheckedShoppingItems()" title="Supprimer les articles déjà achetés" disabled>
+              <i class="fa-solid fa-broom"></i> <span id="btn-shopping-clear-label">Nettoyer (0)</span>
             </button>
           </div>
         </div>
@@ -170,6 +191,11 @@
           </button>
         </form>
 
+        <!-- Puces d'ajout rapide 1-tap (paramétrables par l'équipe) -->
+        <div class="shopping-quick-chips" id="shopping-quick-chips" aria-label="Ajouts rapides récurrents">
+          <!-- Rendu dynamique en JS -->
+        </div>
+
         <!-- Liste des articles (rendu dynamique JS) -->
         <div id="shopping-list-content">
           <!-- Rendu dynamique en JS -->
@@ -181,7 +207,7 @@
     <!-- VUE 3 : Relevé des Températures Sanitaires Frigos & Froid (HACCP) -->
     <div id="view-temperature" class="staff-view hidden">
       <div class="temp-container">
-        
+        <div class="temp-primary-col">
         <!-- En-tête Statut Sanitaire & Dernier Relevé -->
         <div class="temp-header-card">
           <div class="temp-title-row">
@@ -225,9 +251,14 @@
 
         <!-- Formulaire de saisie d'un nouveau relevé -->
         <form class="temp-form-card" onsubmit="handleTemperatureSubmit(event)">
-          <div class="temp-form-title">
-            <i class="fa-solid fa-pen-to-square text-gold"></i>
-            <span>Nouveau relevé sanitaire</span>
+          <div class="temp-form-title-row">
+            <div class="temp-form-title">
+              <i class="fa-solid fa-pen-to-square text-gold"></i>
+              <span>Nouveau relevé sanitaire</span>
+            </div>
+            <button type="button" class="btn-temp-prefill" id="btn-temp-prefill" onclick="prefillLastTemperatures()" title="Pré-remplir avec le dernier relevé ou valeurs nominales">
+              <i class="fa-solid fa-bolt"></i> Rapide
+            </button>
           </div>
 
           <!-- Grille des 3 champs de températures -->
@@ -237,7 +268,7 @@
                 <i class="fa-solid fa-temperature-arrow-down text-gold"></i> Frigo Blanc
               </label>
               <div class="temp-input-wrapper">
-                <input type="number" id="input-temp-frigo-blanc" step="0.1" placeholder="ex: 3.2" required class="temp-number-input">
+                <input type="text" inputmode="decimal" id="input-temp-frigo-blanc" placeholder="3.2" required class="temp-number-input" autocomplete="off">
                 <span class="temp-unit">°C</span>
               </div>
             </div>
@@ -247,18 +278,18 @@
                 <i class="fa-solid fa-temperature-arrow-down text-gold"></i> Frigo Metro
               </label>
               <div class="temp-input-wrapper">
-                <input type="number" id="input-temp-frigo-metro" step="0.1" placeholder="ex: 3.5" required class="temp-number-input">
+                <input type="text" inputmode="decimal" id="input-temp-frigo-metro" placeholder="3.5" required class="temp-number-input" autocomplete="off">
                 <span class="temp-unit">°C</span>
               </div>
             </div>
 
             <div class="temp-input-group">
-              <label for="input-temp-congelateur" class="temp-label-with-action">
-                <span><i class="fa-solid fa-snowflake text-gold"></i> Congélateur</span>
-                <button type="button" class="btn-temp-sign" onclick="toggleCongelSign()" title="Basculer signe +/-">±</button>
+              <label for="input-temp-congelateur">
+                <i class="fa-solid fa-snowflake text-gold"></i> Congélateur
               </label>
-              <div class="temp-input-wrapper">
-                <input type="number" id="input-temp-congelateur" step="0.1" placeholder="ex: -19.0" required class="temp-number-input">
+              <div class="temp-input-wrapper temp-input-wrapper-neg">
+                <span class="temp-neg-prefix" aria-hidden="true">-</span>
+                <input type="text" inputmode="decimal" id="input-temp-congelateur" placeholder="19.0" required class="temp-number-input temp-number-input-neg" autocomplete="off">
                 <span class="temp-unit">°C</span>
               </div>
             </div>
@@ -273,6 +304,7 @@
             <i class="fa-solid fa-check"></i> Enregistrer le relevé
           </button>
         </form>
+        </div>
 
         <!-- Registre & Historique des relevés passés (Données passées) -->
         <div class="temp-history-card">
@@ -294,7 +326,7 @@
       </div>
     </div>
 
-    <!-- VUE 4 : Calendrier des Événements & Réservations (v1.8.0) -->
+    <!-- VUE 4 : Calendrier des Événements & Réservations (v1.8.0 / v2.2.0) -->
     <div id="view-calendar" class="staff-view hidden">
       <div class="calendar-container">
         
@@ -302,11 +334,11 @@
         <div class="calendar-header-card">
           <div class="calendar-nav-row">
             <div class="calendar-month-selector">
-              <button type="button" class="btn-cal-nav" onclick="changeCalendarMonth(-1)" title="Mois précédent">
+              <button type="button" class="btn-cal-nav" onclick="changeCalendarMonth(-1)" title="Mois précédent" aria-label="Mois précédent">
                 <i class="fa-solid fa-chevron-left"></i>
               </button>
               <h2 id="calendar-month-label">Septembre 2026</h2>
-              <button type="button" class="btn-cal-nav" onclick="changeCalendarMonth(1)" title="Mois suivant">
+              <button type="button" class="btn-cal-nav" onclick="changeCalendarMonth(1)" title="Mois suivant" aria-label="Mois suivant">
                 <i class="fa-solid fa-chevron-right"></i>
               </button>
             </div>
@@ -314,7 +346,7 @@
               <button type="button" class="btn-cal-today" onclick="goToTodayCalendar()" title="Revenir au mois et jour actuel">
                 Aujourd'hui
               </button>
-              <button type="button" class="btn-cal-add" onclick="openCalendarModal()" title="Ajouter un événement ou une réservation">
+              <button type="button" class="btn-cal-add" onclick="openCalendarModal(selectedCalendarDate)" title="Ajouter un événement ou une réservation">
                 <i class="fa-solid fa-plus"></i> Ajouter
               </button>
             </div>
@@ -337,16 +369,23 @@
           </div>
         </div>
 
-        <!-- Détail de la Journée Sélectionnée (Programme du jour) -->
+        <!-- Détail de la Journée Sélectionnée ou Vue 7 prochains jours -->
         <div class="calendar-day-agenda-card">
+          <div class="agenda-view-switch">
+            <button type="button" class="agenda-switch-btn active" id="btn-agenda-mode-day" onclick="switchCalendarAgendaMode('day')">
+              <i class="fa-regular fa-calendar-check"></i> Jour sélectionné
+            </button>
+            <button type="button" class="agenda-switch-btn" id="btn-agenda-mode-upcoming" onclick="switchCalendarAgendaMode('upcoming')">
+              <i class="fa-solid fa-calendar-week"></i> À venir (7j) <span id="upcoming-count-pill" class="upcoming-mini-pill hidden">0</span>
+            </button>
+          </div>
+
           <div class="agenda-header-row">
             <div class="agenda-title-wrap">
               <h3 id="agenda-date-title"><i class="fa-regular fa-calendar-check text-gold"></i> Programme du jour</h3>
               <span class="agenda-count-badge" id="agenda-count-badge">0 entrée</span>
             </div>
-            <button type="button" class="btn-agenda-quick-add" onclick="openCalendarModal(selectedCalendarDate)" title="Ajouter à cette date">
-              <i class="fa-solid fa-plus"></i> Nouveau
-            </button>
+            <span class="agenda-covers-badge hidden" id="agenda-covers-badge"><i class="fa-solid fa-users"></i> 0 couverts</span>
           </div>
 
           <div id="agenda-items-list" class="agenda-items-list">
@@ -357,30 +396,44 @@
       </div>
     </div>
 
-    <!-- VUE 5 : Éclairage & Lampes Connectées du Bar (v1.9.0) -->
+    <!-- VUE 5 : Éclairage & Lampes Connectées du Bar (v1.9.0 / v2.2.0) -->
     <div id="view-lights" class="staff-view active">
       <div class="lights-container">
         
-        <!-- En-tête Commandes Rapides Éclairage (Épuré) -->
+        <!-- En-tête Commandes Rapides Éclairage -->
         <div class="lights-header-card">
           <div class="lights-header-top">
             <div class="lights-status-wrap">
               <span class="lights-status-indicator" id="lights-status-pill">
                 <span class="status-pulse-dot"></span>
-                <span id="lights-status-label">En ligne (Raspberry Pi)</span>
+                <span id="lights-status-label">Connexion...</span>
               </span>
-              <span class="lights-endpoint-pill" id="lights-endpoint-label" onclick="openSettingsModal()" title="Cliquer pour configurer l'adresse du serveur">
+              <span class="lights-endpoint-pill" id="lights-endpoint-label" onclick="openSettingsModal('tech')" title="Cliquer pour configurer l'adresse du serveur">
                 <i class="fa-solid fa-server"></i> <span id="lights-endpoint-display">Connecté</span>
               </span>
             </div>
             <div class="lights-header-actions">
-              <button type="button" class="btn-lights-refresh" onclick="refreshLightsNow()" title="Actualiser l'état des lampes">
+              <button type="button" class="btn-lights-refresh" onclick="refreshLightsNow()" title="Actualiser l'état des lampes" aria-label="Actualiser l'état des lampes">
                 <i class="fa-solid fa-arrows-rotate" id="lights-refresh-icon"></i>
               </button>
+              <button type="button" class="btn-lights-open" onclick="confirmBarOpenLights()" title="Allumer l'ambiance d'ouverture du bar">
+                <i class="fa-solid fa-sun"></i> Ouverture
+              </button>
               <button type="button" class="btn-lights-alloff" onclick="confirmAllLightsOff()" title="Éteindre toutes les lumières allumées (Fermeture du bar)">
-                <i class="fa-solid fa-power-off"></i> Fermeture (Tout OFF)
+                <i class="fa-solid fa-power-off"></i> Tout OFF
               </button>
             </div>
+          </div>
+
+          <!-- Bandeau d'aide quand le contrôleur Raspberry Pi est injoignable -->
+          <div id="lights-offline-banner" class="lights-offline-banner hidden">
+            <div class="lights-offline-banner-text">
+              <i class="fa-solid fa-wifi"></i>
+              <span>Contrôleur injoignable. Vérifiez le Wi-Fi du bar ou l'adresse du serveur.</span>
+            </div>
+            <button type="button" class="btn-lights-banner-cfg" onclick="openSettingsModal('tech')">
+              <i class="fa-solid fa-sliders"></i> Réglages
+            </button>
           </div>
         </div>
 
@@ -392,7 +445,7 @@
       </div>
     </div>
 
-    <!-- VUE 6 : Checklist d'Ouverture & Fermeture du Bar (v2.0.0) -->
+    <!-- VUE 6 : Checklist d'Ouverture & Fermeture du Bar (v2.0.0 / v2.2.0) -->
     <div id="view-checklist" class="staff-view hidden">
       <div class="checklist-container">
 
@@ -405,20 +458,20 @@
             </div>
           </div>
 
-          <!-- COMMUTATEUR OUVERTURE / FERMETURE : Les 2 boutons principaux demandés -->
+          <!-- COMMUTATEUR OUVERTURE / FERMETURE -->
           <div class="checklist-type-toggle">
             <button type="button" class="checklist-type-btn active" id="btn-checklist-type-open" onclick="switchChecklistType('open')">
-              <div class="type-btn-icon"><i class="fa-solid fa-sun text-gold"></i></div>
+              <div class="type-btn-icon"><i class="fa-solid fa-sun"></i></div>
               <div class="type-btn-content">
                 <span class="type-btn-title">Ouverture</span>
-                <span class="type-btn-sub" id="sub-open-progress">0/0 fait</span>
+                <span class="type-btn-sub" id="sub-open-progress">0/0</span>
               </div>
             </button>
             <button type="button" class="checklist-type-btn" id="btn-checklist-type-close" onclick="switchChecklistType('close')">
               <div class="type-btn-icon"><i class="fa-solid fa-moon"></i></div>
               <div class="type-btn-content">
                 <span class="type-btn-title">Fermeture</span>
-                <span class="type-btn-sub" id="sub-close-progress">0/0 fait</span>
+                <span class="type-btn-sub" id="sub-close-progress">0/0</span>
               </div>
             </button>
           </div>
@@ -428,10 +481,10 @@
             <div class="checklist-progress-fill" id="checklist-progress-fill" style="width: 0%;"></div>
           </div>
 
-          <!-- Ligne d'informations & Bouton de modification de la liste active -->
+          <!-- Ligne d'informations & Boutons secondaires -->
           <div class="checklist-controls-row">
             <div class="checklist-active-info">
-              <span class="checklist-active-heading" id="checklist-active-heading">☀️ Checklist d'Ouverture</span>
+              <span class="checklist-active-heading" id="checklist-active-heading">☀️ Ouverture</span>
               <span class="checklist-active-percentage" id="checklist-active-percentage">0% réalisé</span>
             </div>
             <div class="checklist-actions-group">
@@ -457,13 +510,13 @@
 
     <!-- Pied de page avec versioning -->
     <footer class="app-footer">
-      <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="footer-version-text">v2.1.2</span></span>
+      <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="footer-version-text">v2.2.0</span></span>
       <span>BOB • Blonde ou Brune Lyon • Équipe Bar</span>
     </footer>
 
-    <!-- Barre de Navigation Staff Hub (Mobile Bottom Nav) : Ordre personnalisé -->
-    <nav class="staff-bottom-nav">
-      <button type="button" class="nav-item active" id="tab-nav-lights" onclick="switchStaffView('lights')">
+    <!-- Barre de Navigation Staff Hub (Mobile Bottom Nav / Barre latérale Tablette) -->
+    <nav class="staff-bottom-nav" aria-label="Navigation principale">
+      <button type="button" class="nav-item active" id="tab-nav-lights" onclick="switchStaffView('lights')" aria-current="page">
         <i class="fa-solid fa-lightbulb"></i>
         <span>Lumières</span>
       </button>
@@ -474,17 +527,17 @@
       </button>
       <button type="button" class="nav-item" id="tab-nav-temp" onclick="switchStaffView('temperature')">
         <i class="fa-solid fa-temperature-half"></i>
-        <span>Températures</span>
+        <span>Frigos</span>
         <span class="nav-badge warning hidden" id="badge-nav-temp">!</span>
       </button>
       <button type="button" class="nav-item" id="tab-nav-dlc" onclick="switchStaffView('dlc')">
         <i class="fa-solid fa-layer-group"></i>
-        <span>DLC & Stock</span>
+        <span>DLC</span>
         <span class="nav-badge danger hidden" id="badge-nav-dlc">!</span>
       </button>
       <button type="button" class="nav-item" id="tab-nav-calendar" onclick="switchStaffView('calendar')">
         <i class="fa-solid fa-calendar-days"></i>
-        <span>Calendrier</span>
+        <span>Agenda</span>
         <span class="nav-badge hidden" id="badge-nav-calendar">0</span>
       </button>
       <button type="button" class="nav-item" id="tab-nav-shopping" onclick="switchStaffView('shopping')">
@@ -540,19 +593,32 @@
           
           <div id="photo-preview-box" class="photo-preview-box hidden">
             <img id="img-preview" src="" alt="Aperçu étiquette">
-            <button type="button" class="btn-remove-photo" onclick="removePhoto()" title="Supprimer la photo">
-              <i class="fa-solid fa-trash"></i>
-            </button>
+            <div class="photo-preview-actions">
+              <label class="btn-retake-photo" title="Reprendre une photo">
+                <i class="fa-solid fa-camera-rotate"></i> Reprendre
+                <input type="file" accept="image/*" capture="environment" onchange="handlePhotoUpload(event)">
+              </label>
+              <button type="button" class="btn-remove-photo" onclick="removePhoto()" title="Supprimer la photo" aria-label="Supprimer la photo">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
           </div>
 
-          <label class="btn-camera-trigger" id="btn-camera-label">
-            <i class="fa-solid fa-camera-retro"></i>
-            <span>Prendre en photo l'étiquette</span>
-            <input type="file" id="camera-input" accept="image/*" capture="environment" onchange="handlePhotoUpload(event)">
-          </label>
+          <div class="camera-triggers-row" id="btn-camera-label">
+            <label class="btn-camera-trigger">
+              <i class="fa-solid fa-camera-retro"></i>
+              <span>Prendre en photo</span>
+              <input type="file" id="camera-input" accept="image/*" capture="environment" onchange="handlePhotoUpload(event)">
+            </label>
+            <label class="btn-gallery-trigger" title="Choisir une photo dans la galerie">
+              <i class="fa-regular fa-images"></i>
+              <span>Galerie</span>
+              <input type="file" id="gallery-input" accept="image/*" onchange="handlePhotoUpload(event)">
+            </label>
+          </div>
           
           <!-- Badge moteur IA / Scanner -->
-          <div id="ai-engine-badge" class="ai-engine-badge" onclick="openSettingsModal()" style="font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:6px; cursor:pointer; margin-top:5px; padding:6px 10px; border-radius:6px; background:rgba(255, 209, 91, 0.08); border:1px solid var(--border-gold); color:var(--color-gold); transition:all 0.2s ease;">
+          <div id="ai-engine-badge" class="ai-engine-badge" onclick="openSettingsModal('tech')" style="font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:6px; cursor:pointer; margin-top:5px; padding:8px 10px; min-height:38px; border-radius:6px; background:rgba(255, 209, 91, 0.08); border:1px solid var(--border-gold); color:var(--color-gold); transition:all 0.2s ease;">
             <i class="fa-solid fa-wand-magic-sparkles text-gold" id="ai-engine-badge-icon"></i>
             <span id="ai-engine-badge-text">IA Gemini Vision</span>
           </div>
@@ -560,12 +626,19 @@
           <!-- Statut de l'analyse OCR -->
           <div id="ocr-status-box" class="ocr-status-box hidden">
             <div id="ocr-loading" class="ocr-loading">
-              <i class="fa-solid fa-wand-magic-sparkles fa-spin text-gold"></i>
-              <span>Lecture intelligente de la date et du lot...</span>
+              <div class="ocr-loading-msg">
+                <i class="fa-solid fa-wand-magic-sparkles fa-spin text-gold"></i>
+                <span id="ocr-loading-text">Lecture intelligente de la date et du lot...</span>
+              </div>
+              <button type="button" class="btn-ocr-cancel" onclick="cancelOcrAnalysis()">Annuler</button>
             </div>
             <div id="ocr-success" class="ocr-success hidden">
               <i class="fa-solid fa-circle-check text-green"></i>
               <span id="ocr-success-text">Informations détectées !</span>
+            </div>
+            <div id="ocr-warning" class="ocr-warning hidden">
+              <i class="fa-solid fa-circle-info"></i>
+              <span id="ocr-warning-text">Saisie manuelle recommandée.</span>
             </div>
           </div>
         </div>
@@ -595,18 +668,35 @@
 
         <!-- Date d'échéance -->
         <div class="form-group">
-          <label class="form-label">
+          <label class="form-label" for="input-dlc-date">
             <i class="fa-regular fa-calendar-days text-gold"></i> <span id="label-date-title">Date Limite de Consommation (DLC)</span>
           </label>
-          <input type="date" id="input-dlc-date" class="form-input-date" required>
+          <input type="date" id="input-dlc-date" class="form-input-date" required oninput="this.dataset.userEdited='true'">
+          <div class="quick-days-selector">
+            <span class="selector-label">Raccourcis rapides :</span>
+            <div class="days-chips">
+              <button type="button" class="chip-btn" onclick="addDaysToDate(3)">+3j</button>
+              <button type="button" class="chip-btn" onclick="addDaysToDate(5)">+5j</button>
+              <button type="button" class="chip-btn" onclick="addDaysToDate(7)">+7j</button>
+              <button type="button" class="chip-btn" onclick="addDaysToDate(14)">+14j</button>
+              <button type="button" class="chip-btn" onclick="addDaysToDate(30)">+30j</button>
+            </div>
+          </div>
         </div>
 
         <!-- Notes / N° de lot fournisseur (Optionnel) -->
         <div class="form-group">
-          <label class="form-label">
+          <label class="form-label" for="input-lot-note">
             <i class="fa-solid fa-barcode text-gold"></i> N° de lot ou Note
           </label>
-          <input type="text" id="input-lot-note" class="form-input-text" placeholder="Ex: Lot L24-098, paquet 1/2...">
+          <input type="text" id="input-lot-note" class="form-input-text" placeholder="Ex: Lot L24-098, paquet 1/2..." oninput="this.dataset.userEdited='true'">
+        </div>
+
+        <!-- Action discrète : retirer ce produit du catalogue -->
+        <div class="dlc-modal-danger-zone">
+          <button type="button" class="btn-delete-product-inline" onclick="deleteActiveModalProduct()">
+            <i class="fa-regular fa-trash-can"></i> Retirer ce produit de la liste DLC
+          </button>
         </div>
 
       </div>
@@ -659,144 +749,165 @@
     </div>
   </div>
 
-  <!-- MODAL 4 : Paramètres & Gestion Code PIN -->
-  <div id="settings-modal" class="modal-overlay hidden">
+  <!-- MODAL 4 : Paramètres & Gestion Code PIN (Organisé en 3 onglets v2.2.0) -->
+  <div id="settings-modal" class="modal-overlay modal-overlay-top hidden">
     <div class="modal-dialog">
       <div class="modal-header">
         <h3 class="modal-title"><i class="fa-solid fa-gear text-gold"></i> Paramètres du bar</h3>
-        <button class="btn-close" onclick="closeSettingsModal()"><i class="fa-solid fa-xmark"></i></button>
+        <button class="btn-close" onclick="closeSettingsModal()" aria-label="Fermer"><i class="fa-solid fa-xmark"></i></button>
       </div>
+
+      <!-- Onglets Paramètres : Général / Hygiène & Données / Technique -->
+      <div class="settings-tabs" role="tablist">
+        <button type="button" class="settings-tab-btn active" id="settings-tab-general" onclick="switchSettingsTab('general')" role="tab">
+          <i class="fa-solid fa-sliders"></i> Général
+        </button>
+        <button type="button" class="settings-tab-btn" id="settings-tab-hygiene" onclick="switchSettingsTab('hygiene')" role="tab">
+          <i class="fa-solid fa-shield-halved"></i> Hygiène
+        </button>
+        <button type="button" class="settings-tab-btn" id="settings-tab-tech" onclick="switchSettingsTab('tech')" role="tab">
+          <i class="fa-solid fa-microchip"></i> Technique
+        </button>
+      </div>
+
       <div class="modal-body">
-        <div class="settings-section">
-          <h4>Code PIN du Bar</h4>
-          <p class="settings-desc">Code à 4 chiffres partagé avec l'équipe pour accéder à l'application.</p>
-          <div class="form-group">
-            <input type="password" id="settings-new-pin" maxlength="4" class="form-input-text text-center" placeholder="Nouveau code (ex: 1234)">
+
+        <!-- ONGLET 1 : GÉNÉRAL -->
+        <div id="settings-panel-general" class="settings-panel">
+          <div class="settings-section">
+            <h4>Code PIN du Bar (Synchronisé)</h4>
+            <p class="settings-desc">Code à 4 chiffres partagé en temps réel avec toute l'équipe sur tous les appareils.</p>
+            <div class="form-group">
+              <input type="password" inputmode="numeric" pattern="[0-9]*" id="settings-new-pin" maxlength="4" class="form-input-text text-center" placeholder="Nouveau code (ex: 1234)">
+            </div>
+            <button type="button" class="btn-secondary" onclick="updateBarPin()">Mettre à jour & synchroniser le PIN</button>
           </div>
-          <button type="button" class="btn-secondary" onclick="updateBarPin()">Mettre à jour le code PIN</button>
-        </div>
 
-        <hr class="settings-divider">
+          <hr class="settings-divider">
 
-        <div class="settings-section">
-          <h4>Synchronisation Cloud (Firebase)</h4>
-          <p class="settings-desc">Les données sont partagées en direct entre toute l'équipe (téléphones & PC).</p>
-          <div class="settings-btn-group">
-            <button type="button" class="btn-primary-action" onclick="pushLocalToCloud()">
-              <i class="fa-solid fa-cloud-arrow-up"></i> Forcer l'envoi de cet appareil vers le Cloud
-            </button>
-            <button type="button" class="btn-secondary" onclick="pullCloudToLocal()">
-              <i class="fa-solid fa-cloud-arrow-down"></i> Forcer la récupération du Cloud
+          <div class="settings-section">
+            <h4>Version & Mise à jour</h4>
+            <p class="settings-desc">Force le rechargement immédiat de la dernière version (<span id="settings-version-text">v2.2.0</span>) si le téléphone a gardé l'ancien cache.</p>
+            <button type="button" class="btn-secondary" onclick="forceAppUpdate()">
+              <i class="fa-solid fa-arrows-rotate"></i> Forcer la mise à jour (Vider le cache)
             </button>
           </div>
-        </div>
 
-        <hr class="settings-divider">
+          <hr class="settings-divider">
 
-        <div class="settings-section">
-          <h4>Sauvegarde & Restauration Locale</h4>
-          <p class="settings-desc">Téléchargez ou restaurez un fichier de sauvegarde (.json) contenant tous vos produits, lots et photos.</p>
-          <div class="settings-btn-group">
-            <button type="button" class="btn-secondary" onclick="exportBackupData()">
-              <i class="fa-solid fa-download"></i> Sauvegarder le stock (JSON)
-            </button>
-            <label class="btn-secondary btn-file-label" style="display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;">
-              <i class="fa-solid fa-upload"></i> Restaurer une sauvegarde (JSON)
-              <input type="file" id="input-restore-json" accept=".json" style="display:none;" onchange="importBackupData(event)">
-            </label>
-          </div>
-        </div>
-
-        <hr class="settings-divider">
-
-        <div class="settings-section">
-          <h4>Registre & Contrôles Hygiène (HACCP)</h4>
-          <p class="settings-desc">Historique des lots archivés et rapport officiel DDPP (conservation légale 6 mois).</p>
-          <div class="settings-btn-group">
-            <button type="button" class="btn-secondary" onclick="openArchivesModal()">
-              <i class="fa-solid fa-box-archive"></i> Consulter le Registre d'Archives (<span id="archive-count-badge">0</span> lots)
-            </button>
-            <button type="button" class="btn-secondary" onclick="exportDlcReport()">
-              <i class="fa-solid fa-file-arrow-down"></i> Télécharger le rapport officiel DDPP (CSV)
+          <div class="settings-section">
+            <h4>Sécurité</h4>
+            <button type="button" class="btn-danger" onclick="lockApp()">
+              <i class="fa-solid fa-lock"></i> Verrouiller l'accès sur cet appareil
             </button>
           </div>
         </div>
 
-        <hr class="settings-divider">
-
-        <div class="settings-section">
-          <h4>Gestion du catalogue</h4>
-          <p class="settings-desc">Réinitialiser ou restaurer la liste d'origine des 10 denrées si besoin.</p>
-          <button type="button" class="btn-secondary" onclick="restoreDefaultCatalogue()">
-            <i class="fa-solid fa-rotate-left"></i> Restaurer les 10 produits par défaut
-          </button>
-        </div>
-
-        <hr class="settings-divider">
-
-        <div class="settings-section">
-          <h4><i class="fa-solid fa-wand-magic-sparkles text-gold"></i> Intelligence Artificielle (Lecture d'étiquettes)</h4>
-          <p class="settings-desc">Google Gemini Vision AI pour déchiffrer avec précision la DLC, DLUO et N° de lot même sur les emballages froissés ou plastiques.</p>
-          <div class="form-group">
-            <label class="form-label" for="settings-gemini-key">Clé API Google Gemini (Gratuite)</label>
-            <div class="input-group-addon">
-              <input type="password" id="settings-gemini-key" class="form-input-text" placeholder="Collez votre clé API ici (ex: AQ.Ab... ou AIza...)" autocomplete="off">
-              <button type="button" class="btn-addon-icon" id="btn-toggle-gemini-key" onclick="toggleGeminiKeyVisibility()" title="Afficher / Masquer la clé">
-                <i class="fa-solid fa-eye"></i>
+        <!-- ONGLET 2 : HYGIÈNE & DONNÉES -->
+        <div id="settings-panel-hygiene" class="settings-panel hidden">
+          <div class="settings-section">
+            <h4>Registre & Contrôles Hygiène (HACCP)</h4>
+            <p class="settings-desc">Historique des lots archivés et rapport officiel DDPP (conservation légale 6 mois).</p>
+            <div class="settings-btn-group">
+              <button type="button" class="btn-secondary" onclick="openArchivesModal()">
+                <i class="fa-solid fa-box-archive"></i> Consulter le Registre d'Archives (<span id="archive-count-badge">0</span> lots)
+              </button>
+              <button type="button" class="btn-secondary" onclick="exportDlcReport()">
+                <i class="fa-solid fa-file-arrow-down"></i> Télécharger le rapport officiel DDPP (CSV)
               </button>
             </div>
-            <p style="font-size:0.78rem; color:var(--text-muted); margin-top:6px; line-height:1.4;">
-              1. Obtenez votre clé gratuite en 1 clic sur <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="color:var(--color-gold); text-decoration:underline; font-weight:600;"><i class="fa-solid fa-arrow-up-right-from-square"></i> Google AI Studio</a>.<br>
-              2. Collez la clé dans le champ ci-dessus, puis cliquez sur <strong>Enregistrer & Synchroniser l'équipe</strong>.
-            </p>
           </div>
-          <div class="settings-btn-group">
-            <button type="button" class="btn-primary-action" onclick="saveGeminiApiKey()">
-              <i class="fa-solid fa-floppy-disk"></i> Enregistrer & Synchroniser l'équipe
-            </button>
-            <button type="button" class="btn-secondary" onclick="testGeminiApiKey()">
-              <i class="fa-solid fa-vial"></i> Tester la clé
-            </button>
-          </div>
-          <div id="gemini-key-status" class="hidden" style="margin-top:8px; font-size:0.8rem; padding:8px 12px; border-radius:6px;"></div>
-        </div>
 
-        <hr class="settings-divider">
+          <hr class="settings-divider">
 
-        <div class="settings-section">
-          <h4><i class="fa-solid fa-lightbulb text-gold"></i> Contrôleur d'Éclairage (Raspberry Pi)</h4>
-          <p class="settings-desc">Adresse IP locale au bar ou adresse sécurisée Cloudflare pour piloter en 4G.</p>
-          <div class="form-group">
-            <input type="url" id="settings-lights-url" class="form-input-text" placeholder="http://192.168.1.211:8080">
+          <div class="settings-section">
+            <h4>Sauvegarde & Restauration Locale</h4>
+            <p class="settings-desc">Téléchargez ou restaurez un fichier de sauvegarde (.json) contenant tous vos produits, lots et photos.</p>
+            <div class="settings-btn-group">
+              <button type="button" class="btn-secondary" onclick="exportBackupData()">
+                <i class="fa-solid fa-download"></i> Sauvegarder le stock (JSON)
+              </button>
+              <label class="btn-secondary btn-file-label" style="display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;">
+                <i class="fa-solid fa-upload"></i> Restaurer une sauvegarde (JSON)
+                <input type="file" id="input-restore-json" accept=".json" style="display:none;" onchange="importBackupData(event)">
+              </label>
+            </div>
           </div>
-          <div class="settings-btn-group">
-            <button type="button" class="btn-primary-action" onclick="saveLightsServerUrl()">
-              <i class="fa-solid fa-floppy-disk"></i> Enregistrer l'adresse
-            </button>
-            <button type="button" class="btn-secondary" onclick="resetLightsServerUrl()">
-              <i class="fa-solid fa-rotate-left"></i> Réinitialiser (192.168.1.211)
+
+          <hr class="settings-divider">
+
+          <div class="settings-section">
+            <h4>Gestion du catalogue</h4>
+            <p class="settings-desc">Réinitialiser ou restaurer la liste d'origine des 10 denrées si besoin.</p>
+            <button type="button" class="btn-secondary" onclick="restoreDefaultCatalogue()">
+              <i class="fa-solid fa-rotate-left"></i> Restaurer les 10 produits par défaut
             </button>
           </div>
         </div>
 
-        <hr class="settings-divider">
+        <!-- ONGLET 3 : TECHNIQUE / ADMIN -->
+        <div id="settings-panel-tech" class="settings-panel hidden">
+          <div class="settings-section">
+            <h4><i class="fa-solid fa-wand-magic-sparkles text-gold"></i> Intelligence Artificielle (Lecture d'étiquettes)</h4>
+            <p class="settings-desc">Google Gemini Vision AI pour déchiffrer avec précision la DLC, DLUO et N° de lot même sur les emballages froissés ou plastiques.</p>
+            <div class="form-group">
+              <label class="form-label" for="settings-gemini-key">Clé API Google Gemini (Gratuite)</label>
+              <div class="input-group-addon">
+                <input type="password" id="settings-gemini-key" class="form-input-text" placeholder="Collez votre clé API ici (ex: AQ.Ab... ou AIza...)" autocomplete="off">
+                <button type="button" class="btn-addon-icon" id="btn-toggle-gemini-key" onclick="toggleGeminiKeyVisibility()" title="Afficher / Masquer la clé">
+                  <i class="fa-solid fa-eye"></i>
+                </button>
+              </div>
+              <p style="font-size:0.78rem; color:var(--text-muted); margin-top:6px; line-height:1.4;">
+                1. Obtenez votre clé gratuite en 1 clic sur <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="color:var(--color-gold); text-decoration:underline; font-weight:600;"><i class="fa-solid fa-arrow-up-right-from-square"></i> Google AI Studio</a>.<br>
+                2. Collez la clé dans le champ ci-dessus, puis cliquez sur <strong>Enregistrer & Synchroniser l'équipe</strong>.
+              </p>
+            </div>
+            <div class="settings-btn-group">
+              <button type="button" class="btn-primary-action" onclick="saveGeminiApiKey()">
+                <i class="fa-solid fa-floppy-disk"></i> Enregistrer & Synchroniser l'équipe
+              </button>
+              <button type="button" class="btn-secondary" onclick="testGeminiApiKey()">
+                <i class="fa-solid fa-vial"></i> Tester la clé
+              </button>
+            </div>
+            <div id="gemini-key-status" class="hidden" style="margin-top:8px; font-size:0.8rem; padding:8px 12px; border-radius:6px;"></div>
+          </div>
 
-        <div class="settings-section">
-          <h4>Version & Mise à jour</h4>
-          <p class="settings-desc">Force le rechargement immédiat de la dernière version (<span id="settings-version-text">v2.1.2</span>) si le téléphone a gardé l'ancien cache.</p>
-          <button type="button" class="btn-secondary" onclick="forceAppUpdate()">
-            <i class="fa-solid fa-arrows-rotate"></i> Forcer la mise à jour (Vider le cache)
-          </button>
+          <hr class="settings-divider">
+
+          <div class="settings-section">
+            <h4><i class="fa-solid fa-lightbulb text-gold"></i> Contrôleur d'Éclairage (Raspberry Pi)</h4>
+            <p class="settings-desc">Adresse IP locale au bar ou adresse sécurisée Cloudflare pour piloter en 4G.</p>
+            <div class="form-group">
+              <input type="url" id="settings-lights-url" class="form-input-text" placeholder="http://192.168.1.211:8080">
+            </div>
+            <div class="settings-btn-group">
+              <button type="button" class="btn-primary-action" onclick="saveLightsServerUrl()">
+                <i class="fa-solid fa-floppy-disk"></i> Enregistrer l'adresse
+              </button>
+              <button type="button" class="btn-secondary" onclick="resetLightsServerUrl()">
+                <i class="fa-solid fa-rotate-left"></i> Réinitialiser (192.168.1.211)
+              </button>
+            </div>
+          </div>
+
+          <hr class="settings-divider">
+
+          <div class="settings-section">
+            <h4>Synchronisation Cloud (Firebase)</h4>
+            <p class="settings-desc">Les données sont partagées en direct entre toute l'équipe (téléphones & PC).</p>
+            <div class="settings-btn-group">
+              <button type="button" class="btn-primary-action" onclick="pushLocalToCloud()">
+                <i class="fa-solid fa-cloud-arrow-up"></i> Forcer l'envoi de cet appareil vers le Cloud
+              </button>
+              <button type="button" class="btn-secondary" onclick="pullCloudToLocal()">
+                <i class="fa-solid fa-cloud-arrow-down"></i> Forcer la récupération du Cloud
+              </button>
+            </div>
+          </div>
         </div>
 
-        <hr class="settings-divider">
-
-        <div class="settings-section">
-          <h4>Sécurité</h4>
-          <button type="button" class="btn-danger" onclick="lockApp()">
-            <i class="fa-solid fa-lock"></i> Verrouiller l'accès sur cet appareil
-          </button>
-        </div>
       </div>
     </div>
   </div>
@@ -845,7 +956,7 @@
 
         <div class="finish-shopping-option">
           <label class="checkbox-shopping-label">
-            <input type="checkbox" id="checkbox-add-to-shopping" checked>
+            <input type="checkbox" id="checkbox-add-to-shopping">
             <span><i class="fa-solid fa-cart-plus text-gold"></i> Ajouter ce produit à la liste de courses</span>
           </label>
         </div>
@@ -959,31 +1070,68 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn-cancel" onclick="closeChecklistEditModal()">Fermer</button>
-        <button type="button" class="btn-submit" onclick="closeChecklistEditModal()">
-          <i class="fa-solid fa-check"></i> Enregistrer & Terminer
+        <button type="button" class="btn-submit" style="width:100%;" onclick="closeChecklistEditModal()">
+          <i class="fa-solid fa-check"></i> Terminé
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Toast Notification Staff Hub -->
-  <div id="staff-toast" class="staff-toast">
+  <!-- MODAL 8 : Paramétrage des Articles Rapides (Courses) -->
+  <div id="quick-shopping-modal" class="modal-overlay hidden">
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <div>
+          <span class="modal-subtitle">Courses • Raccourcis 1-tap</span>
+          <h3 class="modal-title"><i class="fa-solid fa-bolt text-gold"></i> Articles rapides</h3>
+        </div>
+        <button class="btn-close" onclick="closeQuickShoppingModal()" aria-label="Fermer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <div class="modal-body">
+        <p class="settings-desc">
+          Personnalisez vos articles récurrents affichés en raccourcis rapides. Synchronisé en direct avec toute l'équipe.
+        </p>
+
+        <form class="checklist-add-form" onsubmit="handleQuickShoppingAdd(event)">
+          <input type="text" id="input-quick-shopping-new" class="checklist-add-input" placeholder="Ex: Citrons verts, Pailles, Café en grains..." autocomplete="off">
+          <button type="submit" class="checklist-add-btn">
+            <i class="fa-solid fa-plus"></i> Ajouter
+          </button>
+        </form>
+
+        <div id="quick-shopping-edit-list" class="checklist-edit-items-list">
+          <!-- Rendu dynamique JS -->
+        </div>
+
+        <button type="button" class="btn-checklist-restore-defaults" onclick="restoreDefaultQuickShopping()">
+          <i class="fa-solid fa-rotate-left"></i> Rétablir la liste par défaut
+        </button>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-submit" style="width:100%;" onclick="closeQuickShoppingModal()">
+          <i class="fa-solid fa-check"></i> Terminé
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Staff Hub (avec action Annuler optionnelle) -->
+  <div id="staff-toast" class="staff-toast" role="status" aria-live="polite">
     <i class="fa-solid fa-circle-check text-gold"></i>
     <span id="staff-toast-text">Message</span>
+    <button type="button" id="staff-toast-action" class="toast-undo-btn hidden">Annuler</button>
   </div>
 
   <!-- Canvas caché pour compression d'image ultra-légère -->
   <canvas id="compress-canvas" style="display:none;"></canvas>
 
-  <!-- Tesseract.js pour reconnaissance OCR locale dans le navigateur -->
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-
   <!-- Firebase App & Firestore SDKs (Compat v10) -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <!-- Script JS de l'application avec cache-busting v2.1.2 -->
-  <script src="app.js?v=2.1.2"></script>
+  <!-- Script JS de l'application avec cache-busting v2.2.0 (Tesseract chargé à la demande) -->
+  <script src="app.js?v=2.2.0"></script>
 </body>
 </html>
