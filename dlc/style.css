@@ -2386,10 +2386,10 @@ body {
   color: var(--text-secondary);
 }
 
-/* Grille des 3 Enceintes Frigorifiques */
+/* Grille des 4 Enceintes Frigorifiques */
 .temp-appliances-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
@@ -2499,10 +2499,10 @@ body {
   gap: 8px;
 }
 
-/* Formulaire de saisie des 3 enceintes */
+/* Formulaire de saisie des 4 enceintes */
 .temp-inputs-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
@@ -2768,7 +2768,7 @@ body {
 
 .temp-log-values {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   text-align: center;
 }
@@ -2795,6 +2795,12 @@ body {
   border-color: var(--status-red-border);
   color: var(--status-red);
   background: var(--status-red-bg);
+}
+
+.temp-val-pill.na {
+  border-color: var(--border-soft);
+  color: var(--text-muted);
+  opacity: 0.7;
 }
 
 .temp-val-label {

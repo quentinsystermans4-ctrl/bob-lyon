@@ -22,8 +22,8 @@
   <link rel="apple-touch-icon" href="../assets/logos/BOB EMBLEME B.png">
   <link rel="icon" type="image/png" href="../assets/logos/BOB EMBLEME B.png">
 
-  <!-- Feuille de style dédiée avec cache-busting v2.2.0 -->
-  <link rel="stylesheet" href="style.css?v=2.2.0">
+  <!-- Feuille de style dédiée avec cache-busting v2.3.0 -->
+  <link rel="stylesheet" href="style.css?v=2.3.0">
 </head>
 <body>
 
@@ -78,7 +78,7 @@
           <div>
             <div class="header-title-row">
               <h1>BOB • Staff Hub</h1>
-              <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="header-version-text">v2.2.0</span></span>
+              <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="header-version-text">v2.3.0</span></span>
             </div>
             <div class="header-meta-row">
               <span class="current-date" id="live-date">Chargement...</span>
@@ -218,7 +218,7 @@
             Dernier relevé : <strong id="temp-latest-time">Aucun</strong>
           </div>
 
-          <!-- Jauges des 3 enceintes (Dernier état connu) -->
+          <!-- Jauges des 4 enceintes (Dernier état connu) -->
           <div class="temp-appliances-grid">
             <div class="temp-appliance-box" id="gauge-box-frigo-blanc">
               <div class="appliance-icon">🥛</div>
@@ -236,6 +236,15 @@
                 <span class="appliance-norm">0°C à +4°C</span>
               </div>
               <div class="appliance-value" id="gauge-frigo-metro">--</div>
+            </div>
+
+            <div class="temp-appliance-box" id="gauge-box-petit-frigo">
+              <div class="appliance-icon">🥤</div>
+              <div class="appliance-info">
+                <span class="appliance-name">Petit Frigo</span>
+                <span class="appliance-norm">0°C à +4°C</span>
+              </div>
+              <div class="appliance-value" id="gauge-petit-frigo">--</div>
             </div>
 
             <div class="temp-appliance-box" id="gauge-box-congelateur">
@@ -261,7 +270,7 @@
             </button>
           </div>
 
-          <!-- Grille des 3 champs de températures -->
+          <!-- Grille des 4 champs de températures -->
           <div class="temp-inputs-grid">
             <div class="temp-input-group">
               <label for="input-temp-frigo-blanc">
@@ -279,6 +288,16 @@
               </label>
               <div class="temp-input-wrapper">
                 <input type="text" inputmode="decimal" id="input-temp-frigo-metro" placeholder="3.5" required class="temp-number-input" autocomplete="off">
+                <span class="temp-unit">°C</span>
+              </div>
+            </div>
+
+            <div class="temp-input-group">
+              <label for="input-temp-petit-frigo">
+                <i class="fa-solid fa-temperature-arrow-down text-gold"></i> Petit Frigo
+              </label>
+              <div class="temp-input-wrapper">
+                <input type="text" inputmode="decimal" id="input-temp-petit-frigo" placeholder="3.2" required class="temp-number-input" autocomplete="off">
                 <span class="temp-unit">°C</span>
               </div>
             </div>
@@ -510,7 +529,7 @@
 
     <!-- Pied de page avec versioning -->
     <footer class="app-footer">
-      <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="footer-version-text">v2.2.0</span></span>
+      <span class="version-badge"><i class="fa-solid fa-code-branch"></i> <span id="footer-version-text">v2.3.0</span></span>
       <span>BOB • Blonde ou Brune Lyon • Équipe Bar</span>
     </footer>
 
@@ -787,7 +806,7 @@
 
           <div class="settings-section">
             <h4>Version & Mise à jour</h4>
-            <p class="settings-desc">Force le rechargement immédiat de la dernière version (<span id="settings-version-text">v2.2.0</span>) si le téléphone a gardé l'ancien cache.</p>
+            <p class="settings-desc">Force le rechargement immédiat de la dernière version (<span id="settings-version-text">v2.3.0</span>) si le téléphone a gardé l'ancien cache.</p>
             <button type="button" class="btn-secondary" onclick="forceAppUpdate()">
               <i class="fa-solid fa-arrows-rotate"></i> Forcer la mise à jour (Vider le cache)
             </button>
@@ -1131,7 +1150,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
-  <!-- Script JS de l'application avec cache-busting v2.2.0 (Tesseract chargé à la demande) -->
-  <script src="app.js?v=2.2.0"></script>
+  <!-- Script JS de l'application avec cache-busting v2.3.0 (Tesseract chargé à la demande) -->
+  <script src="app.js?v=2.3.0"></script>
 </body>
 </html>

@@ -30,7 +30,7 @@ const DEFAULT_CHECKLIST_ITEMS = [
   { id: 'open_1', type: 'open', text: "Désactiver l'alarme", checked: false, order: 1, checkedAt: null },
   { id: 'open_2', type: 'open', text: "Allumer les lumières et vitrines", checked: false, order: 2, checkedAt: null },
   { id: 'open_3', type: 'open', text: "Mettre la musique d'ambiance", checked: false, order: 3, checkedAt: null },
-  { id: 'open_4', type: 'open', text: "Faire les températures des frigos (Metro, Blanc, Congélo)", checked: false, order: 4, checkedAt: null },
+  { id: 'open_4', type: 'open', text: "Faire les températures des frigos (Metro, Blanc, Petit Frigo, Congélo)", checked: false, order: 4, checkedAt: null },
   { id: 'open_5', type: 'open', text: "Allumer la machine à café et tirer un café de chauffe", checked: false, order: 5, checkedAt: null },
   { id: 'open_6', type: 'open', text: "Installer la terrasse (tables, chaises, ardoises, cendriers)", checked: false, order: 6, checkedAt: null },
   { id: 'open_7', type: 'open', text: "Allumer la caisse / TPE et vérifier le fond de caisse", checked: false, order: 7, checkedAt: null },
@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Enregistrement Service Worker pour fonctionnement PWA hors-ligne
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=2.2.0').then(reg => {
+    navigator.serviceWorker.register('./sw.js?v=2.3.0').then(reg => {
       reg.update();
     }).catch(err => {
       console.log('Service Worker non actif en local / dev:', err);
@@ -188,7 +188,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-const APP_VERSION = 'v2.2.0';
+const APP_VERSION = 'v2.3.0';
 
 function applyHashNavigation(updateHistory = false) {
   const h = window.location.hash;
@@ -3256,24 +3256,31 @@ function setupTemperatureInputs() {
 function prefillLastTemperatures() {
   const inputBlanc = document.getElementById('input-temp-frigo-blanc');
   const inputMetro = document.getElementById('input-temp-frigo-metro');
+  const inputPetit = document.getElementById('input-temp-petit-frigo');
   const inputCongel = document.getElementById('input-temp-congelateur');
-  if (!inputBlanc || !inputMetro || !inputCongel) return;
+  if (!inputBlanc || !inputMetro || !inputPetit || !inputCongel) return;
 
   if (temperatureLogs.length > 0) {
     const last = temperatureLogs[0];
     inputBlanc.value = Number(last.frigoBlanc).toFixed(1);
     inputMetro.value = Number(last.frigoMetro).toFixed(1);
+    inputPetit.value = hasNumericTemp(last.petitFrigo) ? Number(last.petitFrigo).toFixed(1) : '3.0';
     inputCongel.value = Math.abs(Number(last.congelateur)).toFixed(1);
     showStaffToast('⚡ Dernières valeurs pré-remplies — ajustez si besoin');
   } else {
     inputBlanc.value = '3.0';
     inputMetro.value = '3.0';
+    inputPetit.value = '3.0';
     inputCongel.value = '19.0';
     showStaffToast('⚡ Valeurs nominales pré-remplies — ajustez si besoin');
   }
   if (navigator.vibrate) {
     try { navigator.vibrate(15); } catch (e) {}
   }
+}
+
+function hasNumericTemp(val) {
+  return typeof val === 'number' && !isNaN(val);
 }
 
 function isFridgeTempOk(val) {
@@ -3284,10 +3291,11 @@ function handleTemperatureSubmit(e) {
   if (e) e.preventDefault();
   const inputBlanc = document.getElementById('input-temp-frigo-blanc');
   const inputMetro = document.getElementById('input-temp-frigo-metro');
+  const inputPetit = document.getElementById('input-temp-petit-frigo');
   const inputCongel = document.getElementById('input-temp-congelateur');
   const inputNote = document.getElementById('input-temp-note');
 
-  if (!inputBlanc || !inputMetro || !inputCongel) return;
+  if (!inputBlanc || !inputMetro || !inputPetit || !inputCongel) return;
 
   const parseTemp = (val) => {
     if (val === null || val === undefined) return NaN;
@@ -3298,11 +3306,12 @@ function handleTemperatureSubmit(e) {
 
   const valBlanc = parseTemp(inputBlanc.value);
   const valMetro = parseTemp(inputMetro.value);
+  const valPetit = parseTemp(inputPetit.value);
   let valCongel = parseTemp(inputCongel.value);
   const note = (inputNote && inputNote.value) ? inputNote.value.trim() : '';
 
-  if (isNaN(valBlanc) || isNaN(valMetro) || isNaN(valCongel)) {
-    showStaffToast('⚠️ Veuillez saisir les 3 températures (ex: 3.2, 3.5, 19.0).');
+  if (isNaN(valBlanc) || isNaN(valMetro) || isNaN(valPetit) || isNaN(valCongel)) {
+    showStaffToast('⚠️ Veuillez saisir les 4 températures (ex: 3.2, 3.5, 3.2, 19.0).');
     return;
   }
 
@@ -3312,11 +3321,12 @@ function handleTemperatureSubmit(e) {
   }
 
   // Normes HACCP officielles restauration :
-  // Frigo Blanc & Metro : 0°C à +4°C (anomalie si < 0°C ou > 4.0°C)
+  // Frigo Blanc, Frigo Metro & Petit Frigo : 0°C à +4°C (anomalie si < 0°C ou > 4.0°C)
   // Congélateur : ≤ -18.0°C (tolérance -18 à -15°C, alerte > -15.0°C)
   const isBlancOk = isFridgeTempOk(valBlanc);
   const isMetroOk = isFridgeTempOk(valMetro);
-  const isGlobalCompliant = isBlancOk && isMetroOk && (valCongel <= -18.0);
+  const isPetitOk = isFridgeTempOk(valPetit);
+  const isGlobalCompliant = isBlancOk && isMetroOk && isPetitOk && (valCongel <= -18.0);
 
   const now = new Date();
   const todayIso = getLocalIsoDate(now);
@@ -3327,6 +3337,7 @@ function handleTemperatureSubmit(e) {
     date: todayIso,
     frigoBlanc: Math.round(valBlanc * 10) / 10,
     frigoMetro: Math.round(valMetro * 10) / 10,
+    petitFrigo: Math.round(valPetit * 10) / 10,
     congelateur: Math.round(valCongel * 10) / 10,
     note: note,
     isCompliant: isGlobalCompliant
@@ -3348,6 +3359,7 @@ function handleTemperatureSubmit(e) {
   // Réinitialiser les champs de saisie
   inputBlanc.value = '';
   inputMetro.value = '';
+  inputPetit.value = '';
   inputCongel.value = '';
   if (inputNote) inputNote.value = '';
 
@@ -3371,9 +3383,11 @@ function renderTemperatureView() {
   const latestMetaEl = document.getElementById('temp-latest-time');
   const boxBlanc = document.getElementById('gauge-box-frigo-blanc');
   const boxMetro = document.getElementById('gauge-box-frigo-metro');
+  const boxPetit = document.getElementById('gauge-box-petit-frigo');
   const boxCongel = document.getElementById('gauge-box-congelateur');
   const valBlancEl = document.getElementById('gauge-frigo-blanc');
   const valMetroEl = document.getElementById('gauge-frigo-metro');
+  const valPetitEl = document.getElementById('gauge-petit-frigo');
   const valCongelEl = document.getElementById('gauge-congelateur');
   const historyList = document.getElementById('temperature-history-list');
 
@@ -3385,9 +3399,11 @@ function renderTemperatureView() {
     if (latestMetaEl) latestMetaEl.textContent = 'Aucun';
     if (valBlancEl) valBlancEl.textContent = '--';
     if (valMetroEl) valMetroEl.textContent = '--';
+    if (valPetitEl) valPetitEl.textContent = '--';
     if (valCongelEl) valCongelEl.textContent = '--';
     if (boxBlanc) boxBlanc.className = 'temp-appliance-box';
     if (boxMetro) boxMetro.className = 'temp-appliance-box';
+    if (boxPetit) boxPetit.className = 'temp-appliance-box';
     if (boxCongel) boxCongel.className = 'temp-appliance-box';
 
     if (historyList) {
@@ -3409,14 +3425,17 @@ function renderTemperatureView() {
     latestMetaEl.textContent = dateStr;
   }
 
-  // Évaluation des 3 températures du dernier relevé
+  // Évaluation des 4 températures du dernier relevé
   const blancOk = isFridgeTempOk(latest.frigoBlanc);
   const metroOk = isFridgeTempOk(latest.frigoMetro);
+  const hasLatestPetit = hasNumericTemp(latest.petitFrigo);
+  const petitOk = hasLatestPetit ? isFridgeTempOk(latest.petitFrigo) : true;
   const congelOk = latest.congelateur <= -18.0;
   const congelWarning = latest.congelateur > -18.0 && latest.congelateur <= -15.0;
 
   if (valBlancEl) valBlancEl.textContent = (latest.frigoBlanc > 0 ? '+' : '') + latest.frigoBlanc.toFixed(1) + '°C';
   if (valMetroEl) valMetroEl.textContent = (latest.frigoMetro > 0 ? '+' : '') + latest.frigoMetro.toFixed(1) + '°C';
+  if (valPetitEl) valPetitEl.textContent = hasLatestPetit ? ((latest.petitFrigo > 0 ? '+' : '') + latest.petitFrigo.toFixed(1) + '°C') : '--';
   if (valCongelEl) valCongelEl.textContent = latest.congelateur.toFixed(1) + '°C';
 
   if (boxBlanc) {
@@ -3425,11 +3444,14 @@ function renderTemperatureView() {
   if (boxMetro) {
     boxMetro.className = 'temp-appliance-box ' + (metroOk ? 'status-ok' : 'status-alert');
   }
+  if (boxPetit) {
+    boxPetit.className = 'temp-appliance-box' + (hasLatestPetit ? (petitOk ? ' status-ok' : ' status-alert') : '');
+  }
   if (boxCongel) {
     boxCongel.className = 'temp-appliance-box ' + (congelOk ? 'status-ok' : (congelWarning ? 'status-warning' : 'status-alert'));
   }
 
-  const allCompliant = blancOk && metroOk && congelOk;
+  const allCompliant = blancOk && metroOk && petitOk && congelOk;
   if (badgeLatestStatus) {
     if (allCompliant) {
       badgeLatestStatus.className = 'temp-status-badge ok';
@@ -3446,8 +3468,10 @@ function renderTemperatureView() {
     temperatureLogs.forEach(log => {
       const bOk = isFridgeTempOk(log.frigoBlanc);
       const mOk = isFridgeTempOk(log.frigoMetro);
+      const hasP = hasNumericTemp(log.petitFrigo);
+      const pOk = hasP ? isFridgeTempOk(log.petitFrigo) : true;
       const cOk = log.congelateur <= -18.0;
-      const isAlert = !bOk || !mOk || !cOk;
+      const isAlert = !bOk || !mOk || !pOk || !cOk;
 
       listHtml += `
         <div class="temp-log-item ${isAlert ? 'alert' : ''}" id="temp-log-${log.id}">
@@ -3467,6 +3491,10 @@ function renderTemperatureView() {
             <div class="temp-val-pill ${mOk ? 'ok' : 'alert'}">
               <span class="temp-val-label">Frigo Metro</span>
               <span>${log.frigoMetro > 0 ? '+' : ''}${log.frigoMetro.toFixed(1)}°C</span>
+            </div>
+            <div class="temp-val-pill ${hasP ? (pOk ? 'ok' : 'alert') : 'na'}">
+              <span class="temp-val-label">Petit Frigo</span>
+              <span>${hasP ? ((log.petitFrigo > 0 ? '+' : '') + log.petitFrigo.toFixed(1) + '°C') : '--'}</span>
             </div>
             <div class="temp-val-pill ${cOk ? 'ok' : 'alert'}">
               <span class="temp-val-label">Congélateur</span>
@@ -3528,7 +3556,12 @@ function updateTemperatureBadge() {
     badge.classList.remove('hidden');
   } else {
     // Seuils alignés avec la vue et le CSV : frigos 0 à +4°C, congélateur ≤ -18°C
-    const hasAlertToday = logsToday.some(l => !isFridgeTempOk(l.frigoBlanc) || !isFridgeTempOk(l.frigoMetro) || l.congelateur > -18.0);
+    const hasAlertToday = logsToday.some(l =>
+      !isFridgeTempOk(l.frigoBlanc) ||
+      !isFridgeTempOk(l.frigoMetro) ||
+      (hasNumericTemp(l.petitFrigo) && !isFridgeTempOk(l.petitFrigo)) ||
+      l.congelateur > -18.0
+    );
     if (hasAlertToday) {
       badge.textContent = '!';
       badge.className = 'nav-badge danger';
@@ -3556,14 +3589,14 @@ function exportTemperatureReport() {
   csv += '# Adresse : 12 rue Imbert Colomès, 69001 Lyon\n';
   csv += `# Date d'export du registre : ${nowFr}\n`;
   csv += '# Règlements CE 852/2004 & Arrêté ministériel du 21/12/2009 - Contrôle officiel DDPP\n';
-  csv += '# Enceintes contrôlées : Frigo Blanc (0°C à +4°C), Frigo Metro (0°C à +4°C), Congélateur (≤ -18°C)\n';
+  csv += '# Enceintes contrôlées : Frigo Blanc (0°C à +4°C), Frigo Metro (0°C à +4°C), Petit Frigo (0°C à +4°C), Congélateur (≤ -18°C)\n';
   csv += '# Fréquence : 1 relevé sanitaire quotidien\n';
   csv += '# =============================================================================\n\n';
 
-  csv += 'Date;Heure;Frigo Blanc (°C);Statut Frigo Blanc;Frigo Metro (°C);Statut Frigo Metro;Congélateur (°C);Statut Congélateur;Conformité Sanitaire;Remarques / Actions Correctives\n';
+  csv += 'Date;Heure;Frigo Blanc (°C);Statut Frigo Blanc;Frigo Metro (°C);Statut Frigo Metro;Petit Frigo (°C);Statut Petit Frigo;Congélateur (°C);Statut Congélateur;Conformité Sanitaire;Remarques / Actions Correctives\n';
 
   if (temperatureLogs.length === 0) {
-    csv += '"Aucun relevé enregistré";"";"";"";"";"";"";"";"";""\n';
+    csv += '"Aucun relevé enregistré";"";"";"";"";"";"";"";"";"";"";""\n';
   } else {
     temperatureLogs.forEach(log => {
       const dt = new Date(log.createdAt || Date.now());
@@ -3572,17 +3605,21 @@ function exportTemperatureReport() {
 
       const bOk = isFridgeTempOk(log.frigoBlanc);
       const mOk = isFridgeTempOk(log.frigoMetro);
+      const hasP = hasNumericTemp(log.petitFrigo);
+      const pOk = hasP ? isFridgeTempOk(log.petitFrigo) : true;
       const cOk = log.congelateur <= -18.0;
-      const isGlobal = bOk && mOk && cOk;
+      const isGlobal = bOk && mOk && pOk && cOk;
 
       const statutBlanc = bOk ? 'Conforme (0 à +4°C)' : (log.frigoBlanc < 0 ? 'NON CONFORME (< 0°C)' : 'NON CONFORME (> +4°C)');
       const statutMetro = mOk ? 'Conforme (0 à +4°C)' : (log.frigoMetro < 0 ? 'NON CONFORME (< 0°C)' : 'NON CONFORME (> +4°C)');
+      const valPetitCsv = hasP ? log.petitFrigo : '';
+      const statutPetit = !hasP ? 'Non relevé' : (pOk ? 'Conforme (0 à +4°C)' : (log.petitFrigo < 0 ? 'NON CONFORME (< 0°C)' : 'NON CONFORME (> +4°C)'));
       const statutCongel = cOk ? 'Conforme (≤ -18°C)' : (log.congelateur <= -15.0 ? 'Tolérance (-15°C à -18°C)' : 'NON CONFORME (> -15°C)');
       const statutGlobal = isGlobal ? 'CONFORME' : 'ANOMALIE';
 
       const noteClean = (log.note || '').replace(/"/g, '""');
 
-      csv += `"${dateOnly}";"${timeOnly}";"${log.frigoBlanc}";"${statutBlanc}";"${log.frigoMetro}";"${statutMetro}";"${log.congelateur}";"${statutCongel}";"${statutGlobal}";"${noteClean}"\n`;
+      csv += `"${dateOnly}";"${timeOnly}";"${log.frigoBlanc}";"${statutBlanc}";"${log.frigoMetro}";"${statutMetro}";"${valPetitCsv}";"${statutPetit}";"${log.congelateur}";"${statutCongel}";"${statutGlobal}";"${noteClean}"\n`;
     });
   }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bob-dlc-cache-v2.2.0';
+const CACHE_NAME = 'bob-dlc-cache-v2.3.0';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -42,7 +42,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   const isSameOrigin = url.origin === self.location.origin;
 
-  // Network first with cache update and fallback (ignoreSearch handles ?v=2.2.0)
+  // Network first with cache update and fallback (ignoreSearch handles ?v=2.3.0)
   event.respondWith(
     fetch(req)
       .then((response) => {
